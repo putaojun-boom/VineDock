@@ -1,0 +1,11 @@
+# Build outputs
+bin/
+obj/
+publish/
+.vs/
+*.user
+*.suo
+*.pdb
+
+# Local logs
+*.log
