@@ -14,7 +14,11 @@ namespace VineDock
     static class AppPaths
     {
         public static readonly string ExeDir = AppDomain.CurrentDomain.BaseDirectory;
+        #if VINE_TESTS
+        public static readonly string DataDir = Path.Combine(Path.GetDirectoryName(typeof(AppPaths).Assembly.Location),"VineTests-"+Guid.NewGuid().ToString("N"));
+#else
         public static readonly string DataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), Brand.DataFolder);
+#endif
         public static readonly string Config = Path.Combine(DataDir, "dock.txt");
         public static readonly string IconMap = Path.Combine(DataDir, "iconmap.txt");
         public static readonly string IconsDir = Path.Combine(DataDir, "icons");
@@ -38,7 +42,9 @@ namespace VineDock
 
                 // 1.0.0: a fresh account (or a deleted config file) gets the shipped 1.0.0
                 // defaults — the same bytes the installer writes. Existing files are kept.
+                bool fresh=!File.Exists(Config) && !File.Exists(Config+".bak") && !File.Exists(Path.Combine(DataDir,"widgets.txt"));
                 BuiltinDefaults.EnsureMissing();
+                if(fresh && File.Exists(Config))File.AppendAllText(Config,"\n@welcome-pending on\n",new System.Text.UTF8Encoding(false));
             }
             catch { }
         }

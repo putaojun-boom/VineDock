@@ -20,7 +20,7 @@ namespace VineDock
 
         internal static string DataDir
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VineDock"); }
+            get { return AppPaths.DataDir; }
         }
 
         static byte[] Raw(string name)

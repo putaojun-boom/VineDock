@@ -299,7 +299,10 @@ class VineDockSetup
         try
         {
             if (!Directory.Exists(RoamingDir)) Directory.CreateDirectory(RoamingDir);
-            WriteDefaultIfMissing("DefaultDock.txt", Path.Combine(RoamingDir, "dock.txt"), true);
+            string dockPath=Path.Combine(RoamingDir,"dock.txt");
+            bool fresh=!File.Exists(dockPath) && !File.Exists(dockPath+".bak") && !File.Exists(Path.Combine(RoamingDir,"widgets.txt"));
+            WriteDefaultIfMissing("DefaultDock.txt", dockPath, true);
+            if(fresh)File.AppendAllText(dockPath,"\n@welcome-pending on\n",new UTF8Encoding(false));
             WriteDefaultIfMissing("DefaultWidgets.txt", Path.Combine(RoamingDir, "widgets.txt"), false);
             WriteDefaultIfMissing("DefaultIconMap.txt", Path.Combine(RoamingDir, "iconmap.txt"), false);
             WriteDefaultIfMissing("DefaultAvatar.png", Path.Combine(RoamingDir, "avatar.png"), false);
