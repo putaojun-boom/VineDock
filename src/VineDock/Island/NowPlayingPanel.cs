@@ -37,6 +37,7 @@ namespace VineDock
 
         MediaInfo media;
         string shownKey = "";
+        int lyricGeneration = Lyrics.Generation;
         double posAt;
         int posTick;
         bool posPlaying;
@@ -135,6 +136,11 @@ namespace VineDock
 
         void PollMedia(bool force)
         {
+            if (lyricGeneration != Lyrics.Generation)
+            {
+                lyricGeneration = Lyrics.Generation;
+                lyrics = null; lyricRepaint = 1; Invalidate();
+            }
             MediaInfo m = null;
             try { m = MediaFeed.Poll(); } catch { }
             if (m != null)
@@ -153,7 +159,8 @@ namespace VineDock
                         fallbackPos = 0;
                         lastHeartTick = Environment.TickCount;
                         lyrics = Lyrics.Peek(m.Title, m.Artist);
-                        if (lyrics == null) Lyrics.Fetch(m.Title, m.Artist, () => { try { BeginInvoke(new Action(() => { if (media != null) lyrics = Lyrics.Peek(media.Title, media.Artist); lyricRepaint = 1; Invalidate(); })); } catch { } });
+                        int requestGeneration = lyricGeneration;
+                        if (lyrics == null) Lyrics.Fetch(m.Title, m.Artist, () => { try { BeginInvoke(new Action(() => { if (requestGeneration != Lyrics.Generation || shownKey != key) return; if (media != null) lyrics = Lyrics.Peek(media.Title, media.Artist); lyricRepaint = 1; Invalidate(); })); } catch { } });
                     }
                     firstPoll = false;
                     Invalidate();

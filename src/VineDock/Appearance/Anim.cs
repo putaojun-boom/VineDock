@@ -217,6 +217,7 @@ namespace VineDock
 
         public void Step(double target, double omega, double zeta, double dt)
         {
+            if (Appearance.ReduceMotion) { Value = target; Velocity = 0; return; }
             int steps = Math.Max(1, (int)Math.Ceiling(dt / (1.0 / 240)));
             double h = dt / steps;
             double k = omega * omega, c = 2 * zeta * omega;

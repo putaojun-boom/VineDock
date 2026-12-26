@@ -558,6 +558,60 @@ namespace VineWidget
             catch { }
         }
 
+        // While a card is being dragged or resized, Esc abandons the gesture and puts the card
+        // back exactly where it was, without saving anything. The timer runs only during the
+        // gesture: a layered no-activate window never receives key events, so the key state is
+        // sampled while the mouse button is held.
+        System.Windows.Forms.Timer dragEscTimer;
+        [DllImport("user32.dll")]
+        static extern short GetAsyncKeyState(int vk);
+
+        void StartDragEscWatch()
+        {
+            if (dragEscTimer == null)
+            {
+                dragEscTimer = new System.Windows.Forms.Timer();
+                dragEscTimer.Interval = 40;
+                dragEscTimer.Tick += delegate { CheckDragEscape(); };
+            }
+            dragEscTimer.Start();
+        }
+
+        void StopDragEscWatch()
+        {
+            if (dragEscTimer != null) dragEscTimer.Stop();
+        }
+
+        void CheckDragEscape()
+        {
+            if (!dragging && !resizing) { StopDragEscWatch(); return; }
+            if ((GetAsyncKeyState(0x1B) & 0x8000) == 0) return;
+            CancelDragInProgress();
+        }
+
+        void CancelDragInProgress()
+        {
+            StopDragEscWatch();
+            if (resizing)
+            {
+                resizing = false;
+                resized = false;
+                Bounds = resizeStartBounds;
+                Cursor = Cursors.Default;
+            }
+            if (dragging)
+            {
+                dragging = false;
+                moved = false;
+                Location = dragOrigin;
+            }
+            snappedX = false;
+            snappedY = false;
+            Capture = false;
+            WidgetGuides.Hide();
+            try { Render(); } catch { }
+        }
+
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
@@ -625,6 +679,7 @@ namespace VineWidget
                     resizeStartBounds = Bounds;
                     resizeStartCursor = Cursor.Position;
                     Capture = true;
+                    StartDragEscWatch();
                     return;
                 }
                 dragging = true;
@@ -632,6 +687,7 @@ namespace VineWidget
                 dragCursor = Cursor.Position;
                 dragOrigin = Location;
                 Capture = true;
+                StartDragEscWatch();
             }
         }
 
@@ -764,6 +820,7 @@ namespace VineWidget
         {
             base.OnMouseUp(e);
             if (e.Button != MouseButtons.Left) return;
+            StopDragEscWatch();
             if(pressedRepo!=null) {
                 var repo=pressedRepo;
                 pressedRepo=null;

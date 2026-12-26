@@ -10,3 +10,5 @@ publish/
 # Local logs
 *.log
 /scratch/
+/tests/perf-results/
+/qa-local/

@@ -49,6 +49,35 @@ namespace VineDock
         const string LastLayoutKey = "deskicons-last-layout";
         const string ArrangeModeKey = "deskicons-arrange-mode";
 
+        // 1.0.17 C04: positions captured right before the last successful arrange, kept in memory only.
+        // Undo is offered for a short window after the operation; after a restart it is explicitly unavailable.
+        static string[] undoArrangeNames;
+        static Point[] undoArrangePositions;
+        static long undoArrangeAtTicks;
+        public static readonly TimeSpan ArrangeUndoWindow = TimeSpan.FromSeconds(120);
+        public static bool CanUndoArrange
+        {
+            get
+            {
+                if (undoArrangeNames == null || undoArrangePositions == null || undoArrangeNames.Length == 0 || undoArrangeNames.Length != undoArrangePositions.Length) return false;
+                long age = DateTime.UtcNow.Ticks - System.Threading.Interlocked.Read(ref undoArrangeAtTicks);
+                return age >= 0 && age <= ArrangeUndoWindow.Ticks;
+            }
+        }
+        static void RememberArrangeUndo(string[] names, Point[] positions)
+        {
+            if (names == null || positions == null || names.Length != positions.Length) return;
+            undoArrangePositions = (Point[])positions.Clone();
+            undoArrangeNames = (string[])names.Clone();
+            System.Threading.Interlocked.Exchange(ref undoArrangeAtTicks, DateTime.UtcNow.Ticks);
+        }
+        static void ClearArrangeUndo()
+        {
+            undoArrangeNames = null;
+            undoArrangePositions = null;
+            System.Threading.Interlocked.Exchange(ref undoArrangeAtTicks, 0);
+        }
+
         // 3.3.17: exact custom layout snapshot (name + point + canvas size for every icon).
         // Restoring writes every icon back to its saved coordinate instead of reflowing the
         // row-major order into an auto-computed grid, so a hand-made 5-row / 12-column layout
@@ -250,6 +279,57 @@ namespace VineDock
                 {
                     try { VineWidget.Config.Log("Arrange desktop icons failed: " + ex); } catch { }
                     result = ex is LayoutError ? ex.Message : "整理未完成，请检查桌面状态";
+                }
+                Arranging = false;
+                ArrangeText = result;
+                PostResult(ui, done, result);
+            });
+        }
+
+        // 1.0.17 C04: undo the last arrange by writing every icon back to its pre-arrange coordinate.
+        // Only available within ArrangeUndoWindow and only in this run (never persisted across restarts).
+        public static void UndoLastArrange(Action<string> done)
+        {
+            if (Arranging || Capturing) { if (done != null) done("正在处理桌面图标，请稍候"); return; }
+            if (!CanUndoArrange) { if (done != null) done("没有可撤销的整理（仅整理后 2 分钟内、重启前可撤销）"); return; }
+            string[] names0 = undoArrangeNames;
+            Point[] positions0 = undoArrangePositions;
+            SynchronizationContext ui = SynchronizationContext.Current;
+            Arranging = true;
+            ArrangeText = "正在撤销整理…";
+            if (done != null) done(ArrangeText);
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                string result;
+                try
+                {
+                    IntPtr l = ListView();
+                    if (l == IntPtr.Zero) throw new LayoutError("未找到桌面图标区域，未撤销");
+                    int count = (int)SendMessage(l, LVM_GETITEMCOUNT, IntPtr.Zero, IntPtr.Zero);
+                    if (count <= 0) throw new LayoutError("桌面上没有图标，未撤销");
+                    string[] names; Point[] current;
+                    ReadCustomInputs(l, count, out current, out names);
+                    ValidateSnapshotNames(names);
+                    if (names0.Length != count) throw new LayoutError("图标数量已变化，无法撤销上次整理");
+                    var map = new Dictionary<string, Point>(StringComparer.Ordinal);
+                    for (int i = 0; i < names0.Length; i++) map[names0[i]] = positions0[i];
+                    var targets = new Point[count];
+                    for (int k = 0; k < count; k++)
+                    {
+                        Point p;
+                        if (!map.TryGetValue(names[k], out p)) throw new LayoutError("桌面图标已发生变化（新增或改名），无法撤销上次整理");
+                        targets[k] = p;
+                    }
+                    int applied = ApplyAndVerify(l, names, current, targets, true, true);
+                    ClearArrangeUndo();
+                    LastArrangeInfo += " undo=1";
+                    try { VineWidget.Config.Log("UndoLastArrange " + LastArrangeInfo); } catch { }
+                    result = "已撤销整理，恢复 " + applied + " 个图标到整理前的位置";
+                }
+                catch (Exception ex)
+                {
+                    try { VineWidget.Config.Log("Undo arrange failed: " + ex); } catch { }
+                    result = ex is LayoutError ? ex.Message : "撤销整理未完成，请检查桌面状态";
                 }
                 Arranging = false;
                 ArrangeText = result;
@@ -495,14 +575,15 @@ namespace VineDock
             return ApplyAndVerify(l,labels,prior,written,false);
         }
 
-        static int ApplyAndVerify(IntPtr l,string[] names,Point[] current,Point[] targets,bool custom)
+        static int ApplyAndVerify(IntPtr l,string[] names,Point[] current,Point[] targets,bool custom,bool undo = false)
         {
             int count=names.Length;
             if((int)SendMessage(l,LVM_GETITEMCOUNT,IntPtr.Zero,IntPtr.Zero)!=count)
                 throw new LayoutError("桌面发生变化，请重试");
             if(new HashSet<Point>(targets).Count!=count)
                 throw new LayoutError("目标位置有重叠，请检查桌面分辨率");
-            if(!SameLayout(names,targets,names,current)){
+            bool moved = !SameLayout(names,targets,names,current);
+            if(moved){
                 try
                 {
                     DesktopPositioner.Position(current,targets);
@@ -525,7 +606,8 @@ namespace VineDock
                 if(!SameLayout(names,targets,actualNames,actual))continue;
                 LastArrangeInfo+=" verified="+count;
                 try { VineWidget.Config.Log("ArrangeNow "+LastArrangeInfo); } catch { }
-                if(!custom)SaveLastLayout(targets);
+                if(moved && !undo) RememberArrangeUndo(names,current);
+                if(moved && !custom) SaveLastLayout(targets);
                 return count;
             }
             bool rolledBack=TryRestoreDesktop(l,names,current,count);

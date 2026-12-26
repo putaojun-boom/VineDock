@@ -180,7 +180,7 @@ namespace VineDock
             catch (Exception ex)
             {
                 Program.Log("ToggleDesktop: " + ex.Message);
-                ShowActionToast("无法显示桌面，请按 Win + D");
+                ShowActionToast("无法显示桌面，可按 Win + D（Windows 系统快捷键）");
             }
         }
     }

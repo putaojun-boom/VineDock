@@ -17,7 +17,7 @@ using System.Windows.Forms;
 
 namespace VineDock
 {
-    static class OnlineUpdate
+    static partial class OnlineUpdate
     {
         public const string DefaultSourceUrl = "https://api.github.com/repos/putaojun-boom/VineDock/releases/latest";
         public const int CheckTimeoutMs = 12000;
@@ -30,6 +30,8 @@ namespace VineDock
             public string Url;
             public string Sha256;
             public string SourceKind;
+            public long Size;
+            public bool Official;
         }
 
         public sealed class CheckResult
@@ -73,6 +75,17 @@ namespace VineDock
             return Uri.TryCreate(s, UriKind.Absolute, out u) &&
                 (u.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) || u.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase)) &&
                 !string.IsNullOrEmpty(u.Host);
+        }
+
+        // 官方更新源：只能来自本仓库的 GitHub Releases API（HTTPS）。
+        static bool IsOfficialSource(string sourceUrl)
+        {
+            Uri u;
+            if (!Uri.TryCreate(sourceUrl ?? "", UriKind.Absolute, out u)) return false;
+            return u.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(u.Host, "api.github.com", StringComparison.OrdinalIgnoreCase) &&
+                u.AbsolutePath.StartsWith("/repos/putaojun-boom/VineDock/", StringComparison.OrdinalIgnoreCase) &&
+                string.IsNullOrEmpty(u.UserInfo);
         }
 
         static string Str(Dictionary<string, object> d, string key)
@@ -146,6 +159,7 @@ namespace VineDock
 
             bool github = root.ContainsKey("tag_name");
             var info = new ReleaseInfo();
+            info.Official = IsOfficialSource(sourceUrl);
             if (!github)
             {
                 if (!root.ContainsKey("version")) throw new FormatException("更新信息缺少 version 字段");
@@ -186,7 +200,11 @@ namespace VineDock
                         if (string.Equals(name, expected, StringComparison.OrdinalIgnoreCase) &&
                             string.Equals(System.IO.Path.GetFileName(new Uri(dl).AbsolutePath), expected, StringComparison.OrdinalIgnoreCase))
                         {
-                            info.Url = dl; info.Sha256 = sha; break;
+                            long size = 0;
+                            object sizeObj;
+                            if (a.TryGetValue("size", out sizeObj) && sizeObj != null)
+                                long.TryParse(Convert.ToString(sizeObj, CultureInfo.InvariantCulture), NumberStyles.None, CultureInfo.InvariantCulture, out size);
+                            info.Url = dl; info.Sha256 = sha; info.Size = size; break;
                         }
                     }
                 }
@@ -197,7 +215,13 @@ namespace VineDock
             int dummy;
             ParseNumbers(info.Version, out dummy);
             info.Version = CleanVersion(info.Version);
-            if (!IsHttpUrl(info.Url)) throw new FormatException("安装包下载地址无效（仅支持 HTTP/HTTPS）");
+            Uri downloadUrl;
+            if (string.IsNullOrEmpty(info.Url) || !Uri.TryCreate(info.Url, UriKind.Absolute, out downloadUrl) ||
+                !downloadUrl.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(downloadUrl.Host))
+                throw new FormatException("安装包下载地址无效（仅支持 HTTPS）");
+            if (!string.IsNullOrEmpty(downloadUrl.UserInfo)) throw new FormatException("安装包下载地址不能包含用户名或密码");
+            if (info.Official && !IsTrustedOfficialDownload(downloadUrl, "VineDockSetup-" + info.Version + ".exe"))
+                throw new FormatException("安装包下载地址不是可信的官方发布来源");
             if (!string.IsNullOrEmpty(info.Sha256))
             {
                 string sh = info.Sha256.Trim();
@@ -216,21 +240,88 @@ namespace VineDock
             catch { }
         }
 
-        static string FetchText(string url, int timeoutMs)
+        static readonly object cancelLock = new object();
+        static HttpWebRequest pendingRequest;
+        static bool acceptingCancel;
+        static Reply Send(Uri uri, int timeout, bool cancellable)
+        {
+            var request = (HttpWebRequest)WebRequest.Create(uri);
+            request.AllowAutoRedirect = false;
+            request.UserAgent = "VineDock/" + CurrentVersion();
+            request.Timeout = request.ReadWriteTimeout = timeout;
+            request.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+            if (cancellable) lock (cancelLock)
+            {
+                if (dlCanceled) throw new OperationCanceledException(CanceledMessage);
+                pendingRequest = request;
+            }
+            HttpWebResponse response;
+            try { response = (HttpWebResponse)request.GetResponse(); }
+            catch (WebException ex)
+            {
+                response = ex.Response as HttpWebResponse;
+                if (response == null || !IsRedirectStatus((int)response.StatusCode))
+                {
+                    if (response != null) response.Close();
+                    throw;
+                }
+            }
+            return new Reply { Status = (int)response.StatusCode, Length = response.ContentLength,
+                Location = response.Headers["Location"], Body = response.GetResponseStream,
+                Release = response.Close };
+        }
+
+        static string FetchText(string url, int timeoutMs) { return FetchText(url, timeoutMs, false); }
+        static string FetchText(string url, int timeoutMs, bool downloading)
         {
             EnsureTls12();
-            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
-            req.Method = "GET";
-            req.UserAgent = "VineDock/" + CurrentVersion();
-            req.Accept = "application/vnd.github+json, application/json, text/plain, */*";
-            req.Timeout = timeoutMs;
-            req.ReadWriteTimeout = timeoutMs;
-            req.AllowAutoRedirect = true;
-            req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
-            using (WebResponse resp = req.GetResponse())
-            using (Stream s = resp.GetResponseStream())
-            using (var r = new StreamReader(s, Encoding.UTF8))
-                return r.ReadToEnd();
+            return ReadResponse(url, null, u => Send(u, timeoutMs, downloading), reply =>
+            {
+                using (Stream input = reply.Body())
+                using (var buffer = new MemoryStream())
+                {
+                    CopyBounded(input, buffer, 2 * 1024 * 1024, null);
+                    return Encoding.UTF8.GetString(buffer.ToArray()).TrimStart('\uFEFF');
+                }
+            });
+        }
+
+        // Looks up the installer's SHA-256 in the official release SHA256SUMS.txt table.
+        static string FetchChecksum(string version, string expectedName)
+        {
+            try
+            {
+                string url = "https://github.com/putaojun-boom/VineDock/releases/download/v" +
+                    Uri.EscapeDataString(version ?? "") + "/SHA256SUMS.txt";
+                string text = FetchText(url, CheckTimeoutMs, true);
+                foreach (string raw in text.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string line = raw.Trim();
+                    int i = 0;
+                    while (i < line.Length && Uri.IsHexDigit(line[i])) i++;
+                    if (i != 64) continue;
+                    string hash = line.Substring(0, 64);
+                    string rest = line.Substring(64).TrimStart(' ', '\t', '*');
+                    if (string.Equals(Path.GetFileName(rest.Replace('\\', '/')), expectedName, StringComparison.OrdinalIgnoreCase))
+                        return hash;
+                }
+            }
+            catch { }
+            return "";
+        }
+
+        static bool LooksLikePe(string path)
+        {
+            try
+            {
+                using (var fs = File.OpenRead(path))
+                {
+                    if (fs.Length < 2) return false;
+                    int a = fs.ReadByte(), b = fs.ReadByte();
+                    return a == 'M' && b == 'Z';
+                }
+            }
+            catch { return false; }
         }
 
         static string DescribeNetworkError(Exception ex)
@@ -251,13 +342,67 @@ namespace VineDock
                     return "更新源返回 HTTP " + code + "。";
                 }
             }
-            if (ex is FormatException || ex is IOException) return ex.Message;
+            if (ex is FormatException || ex is IOException || ex is InvalidDataException) return ex.Message;
             return "检查更新失败：" + ex.Message;
         }
 
         // Non-blocking check. Callback always fires once, from a worker thread.
+        // 更新检查、下载、校验共用同一忙标记：同一时间只允许一个更新任务，
+        // 临时文件使用本次任务独占的名字，收尾只清理本任务的临时文件。
+        static int updateBusy;
+        internal static bool UpdateBusy { get { return System.Threading.Volatile.Read(ref updateBusy) != 0; } }
+        // A named handle, not an owned mutex. The callback can finish on another thread.
+        static Mutex updateLease;
+        internal static bool TryBeginUpdate()
+        {
+            if (Interlocked.CompareExchange(ref updateBusy, 1, 0) != 0) return false;
+            try
+            {
+                bool created;
+                var lease = new Mutex(false, @"Local\VineDock.ReleaseTransfer", out created);
+                if (created) { updateLease = lease; return true; }
+                lease.Dispose();
+            }
+            catch (UnauthorizedAccessException) { }
+            catch (WaitHandleCannotBeOpenedException) { }
+            Interlocked.Exchange(ref updateBusy, 0);
+            return false;
+        }
+
+        internal static void EndUpdate()
+        {
+            var lease = Interlocked.Exchange(ref updateLease, null);
+            if (lease != null) lease.Dispose();
+            Interlocked.Exchange(ref updateBusy, 0);
+        }
+
+        // 1.0.17 B09: download progress and cancel/retry for the in-app update.
+        // Length is reported only when the server or release info provides it (no fake percentage).
+        public const string CanceledMessage = "已取消下载。";
+        static long dlDone, dlTotal;
+        static volatile bool dlCanceled;
+        public static long DownloadDone { get { return System.Threading.Interlocked.Read(ref dlDone); } }
+        public static long DownloadTotal { get { return System.Threading.Interlocked.Read(ref dlTotal); } }
+        public static void RequestCancelDownload()
+        {
+            HttpWebRequest request;
+            lock (cancelLock)
+            {
+                if (!acceptingCancel) return;
+                dlCanceled = true;
+                request = pendingRequest;
+            }
+            if (request != null) try { request.Abort(); } catch (ObjectDisposedException) { }
+        }
+
         public static void CheckAsync(Action<CheckResult> done)
         {
+            if (!TryBeginUpdate())
+            {
+                var busy = new CheckResult { CurrentVersion = CurrentVersion(), Ok = false, Error = "已有更新任务正在进行，请稍候。" };
+                try { if (done != null) done(busy); } catch { }
+                return;
+            }
             ThreadPool.QueueUserWorkItem(delegate
             {
                 var res = new CheckResult { CurrentVersion = CurrentVersion() };
@@ -273,8 +418,15 @@ namespace VineDock
                     res.Ok = true;
                 }
                 catch (Exception ex) { res.Ok = false; res.Error = DescribeNetworkError(ex); }
+                EndUpdate();
                 try { if (done != null) done(res); } catch { }
             });
+        }
+
+        static bool MatchesDigest(string path, string expected)
+        {
+            return expected != null && expected.Length == 64 &&
+                string.Equals(ComputeSha256(path), expected, StringComparison.OrdinalIgnoreCase);
         }
 
         static string ComputeSha256(string path)
@@ -294,71 +446,122 @@ namespace VineDock
             return Path.Combine(Path.GetTempPath(), "VineDockUpdate");
         }
 
-        // Downloads to %TEMP%\VineDockUpdate, verifies sha256 when supplied. Callback fires once.
+        // Downloads to %TEMP%\VineDockUpdate. Official updates only follow HTTPS hops on trusted GitHub hosts,
+        // verify file name, size, PE header and SHA-256 (falling back to the official SHA256SUMS.txt table).
+        // Callback fires once.
         public static void DownloadAsync(ReleaseInfo r, Action<string, string> done)
         {
+            DownloadAsync(r, null, done);
+        }
+
+        // Same download, with an optional progress callback (bytes done, total bytes or 0 when unknown).
+        public static void DownloadAsync(ReleaseInfo r, Action<long, long> progress, Action<string, string> done)
+        {
+            if (!TryBeginUpdate())
+            {
+                try { if (done != null) done(null, "已有更新任务正在进行，请稍候。"); } catch { }
+                return;
+            }
+            System.Threading.Interlocked.Exchange(ref dlDone, 0);
+            System.Threading.Interlocked.Exchange(ref dlTotal, 0);
+            lock (cancelLock) { dlCanceled = false; acceptingCancel = true; }
             ThreadPool.QueueUserWorkItem(delegate
             {
                 string path = null, error = null, part = null;
                 try
                 {
-                    if (r == null || !IsHttpUrl(r.Url)) throw new InvalidDataException("没有可用的安装包下载地址。");
+                    if (r == null || string.IsNullOrEmpty(r.Url)) throw new InvalidDataException("没有可用的安装包下载地址。");
                     string dir = UpdateFolder();
                     Directory.CreateDirectory(dir);
                     string safeVer = (r.Version ?? "update");
                     foreach (char ch in Path.GetInvalidFileNameChars()) safeVer = safeVer.Replace(ch, '_');
                     string final = Path.Combine(dir, "VineDockSetup-" + safeVer + ".exe");
-                    part = final + ".part";
-                    try { if (File.Exists(part)) File.Delete(part); } catch { }
+                    string expectedName = "VineDockSetup-" + (r.Version ?? "") + ".exe";
+                    bool official = r.Official || r.SourceKind == "GitHub Releases API";
+                    part = final + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".part";
+
+                    string sha = (r.Sha256 ?? "").Trim();
+                    if (sha.Length == 0 && official) sha = FetchChecksum(r.Version, expectedName);
+                    if (sha.Length == 0)
+                        throw new InvalidDataException("无法验证安装包完整性（缺少 SHA-256 摘要）。请前往发布页手动下载：https://github.com/putaojun-boom/VineDock/releases/tag/v" + r.Version);
 
                     EnsureTls12();
-                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create(r.Url);
-                    req.Method = "GET";
-                    req.UserAgent = "VineDock/" + CurrentVersion();
-                    req.Timeout = DownloadTimeoutMs;
-                    req.ReadWriteTimeout = DownloadTimeoutMs;
-                    req.AllowAutoRedirect = true;
-                    req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
-                    using (WebResponse resp = req.GetResponse())
-                    using (Stream input = resp.GetResponseStream())
-                    using (var output = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None))
+                    const long maxBytes = 512L * 1024 * 1024;
+                    if (r.Size > maxBytes) throw new InvalidDataException("安装包超出大小限制。");
+                    ReadResponse(r.Url, expectedName, u => Send(u, DownloadTimeoutMs, true), reply =>
                     {
-                        var buf = new byte[65536];
-                        int n;
-                        while ((n = input.Read(buf, 0, buf.Length)) > 0) output.Write(buf, 0, n);
-                    }
+                        long total = reply.Length > 0 ? reply.Length : Math.Max(0L, r.Size);
+                        if (total > maxBytes || (r.Size > 0 && total != r.Size))
+                            throw new InvalidDataException("安装包大小与发布信息不一致。");
+                        Interlocked.Exchange(ref dlTotal, total);
+                        using (Stream input = reply.Body())
+                        using (var output = new FileStream(part, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                        {
+                            long received = CopyBounded(input, output, total > 0 ? total : maxBytes, n =>
+                            {
+                                if (dlCanceled) throw new OperationCanceledException(CanceledMessage);
+                                Interlocked.Exchange(ref dlDone, n);
+                                if (progress != null) try { progress(n, total); } catch { }
+                            });
+                            if (total > 0 && received != total) throw new IOException("安装包传输不完整。");
+                            return received;
+                        }
+                    });
+                    if (dlCanceled) throw new OperationCanceledException(CanceledMessage);
                     long len = new FileInfo(part).Length;
-                    if (len < 4096) throw new IOException("下载的安装包无效（文件过小）。");
-                    if (!string.IsNullOrEmpty(r.Sha256))
+                    if (len < 4096) throw new IOException("安装包无效（下载文件过小）。");
+                    if (r.Size > 0 && len != r.Size) throw new IOException("安装包大小与发布信息不一致，已取消。");
+                    if (!LooksLikePe(part)) throw new IOException("安装包无效（下载内容不是 Windows 可执行文件）。");
+                    if (!MatchesDigest(part, sha))
+                        throw new IOException("安装包 SHA-256 校验失败，已删除下载文件。");
+                    lock (cancelLock)
                     {
-                        string got = ComputeSha256(part);
-                        if (!string.Equals(got, r.Sha256.Trim(), StringComparison.OrdinalIgnoreCase))
-                            throw new IOException("安装包 SHA-256 校验失败，已删除下载文件。");
+                        if (dlCanceled) throw new OperationCanceledException(CanceledMessage);
+                        acceptingCancel = false;
                     }
-                    if (File.Exists(final)) File.Delete(final);
-                    File.Move(part, final);
+                    if (File.Exists(final)) File.Replace(part, final, null);
+                    else File.Move(part, final);
+                    r.Sha256 = sha;
                     part = null;
                     path = final;
+                }
+                catch (OperationCanceledException)
+                {
+                    error = CanceledMessage;
+                    try { if (part != null && File.Exists(part)) File.Delete(part); } catch { }
                 }
                 catch (Exception ex)
                 {
                     error = DescribeNetworkError(ex);
-                    if (ex is IOException && ex.Message.StartsWith("安装包", StringComparison.Ordinal)) error = ex.Message;
+                    if (ex is IOException && (ex.Message.StartsWith("安装包", StringComparison.Ordinal) || ex.Message.StartsWith("下载", StringComparison.Ordinal))) error = ex.Message;
                     try { if (part != null && File.Exists(part)) File.Delete(part); } catch { }
                 }
+                lock (cancelLock)
+                {
+                    if (dlCanceled) error = CanceledMessage;
+                    acceptingCancel = false;
+                    pendingRequest = null;
+                    dlCanceled = false;
+                }
+                EndUpdate();
                 try { if (done != null) done(path, error); } catch { }
             });
         }
 
         // Starts the downloaded installer silently with /S /LAUNCH /D=<current install dir> and exits VineDock.
         // Returns false (with a message) when the installer could not be started; the caller stays open.
-        public static bool LaunchInstallerAndExit(string installerPath, out string error)
+        public static bool LaunchInstallerAndExit(string installerPath, ReleaseInfo release, out string error)
         {
             error = null;
+            if (!TryBeginUpdate()) { error = "另一个更新任务正在运行，请稍后重试。"; return false; }
             try
             {
                 if (string.IsNullOrEmpty(installerPath) || !File.Exists(installerPath))
                 { error = "下载的安装包不存在，请重新检查更新并下载。"; return false; }
+                if (release == null || string.IsNullOrEmpty(release.Sha256) ||
+                    !string.Equals(Path.GetFileName(installerPath), "VineDockSetup-" + release.Version + ".exe", StringComparison.OrdinalIgnoreCase) ||
+                    !MatchesDigest(installerPath, release.Sha256))
+                { error = "待安装文件已改变或无法验证，请重新下载。"; return false; }
                 string dir = Path.GetDirectoryName(Application.ExecutablePath);
                 if (string.IsNullOrEmpty(dir)) { error = "无法确定当前安装目录。"; return false; }
                 dir = dir.TrimEnd('\\');
@@ -370,6 +573,7 @@ namespace VineDock
                 });
             }
             catch (Exception ex) { error = "无法启动安装程序：" + ex.Message; return false; }
+            finally { EndUpdate(); }
             try { Program.QuitRequested = true; Application.Exit(); } catch { }
             return true;
         }

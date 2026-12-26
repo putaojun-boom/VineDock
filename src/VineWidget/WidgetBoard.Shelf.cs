@@ -479,7 +479,7 @@ namespace VineWidget
             float textW = Math.Max(24f, right - (trailing.Length > 0 ? dateW : 0f) - 8f - textX);
             Font nameFont = theme.Id=="invisible"?Ink.ShelfFace(false):Typo.UI(10f, FontStyle.Regular);
             string name = ShelfDisplayName(path);
-            Ink.Text(g, FitText(name, nameFont, textW), nameFont, theme.Text,
+            Ink.Text(g, FitShelfFilename(name, nameFont, textW), nameFont, theme.Text,
                 new RectangleF(textX, row.Y, textW, row.Height), StringAlignment.Near, StringAlignment.Center);
             if (trailing.Length > 0)
                 Ink.Text(g, trailing, Typo.UI(9f, FontStyle.Regular), theme.Muted,
@@ -515,6 +515,17 @@ namespace VineWidget
                 return "文件";
             }
             catch { return ""; }
+        }
+
+        static string FitShelfFilename(string name, Font font, float width)
+        {
+            if (MeasureLogical(name,font) <= width) return name;
+            int dot = name.LastIndexOf('.');
+            if (dot <= 0 || name.Length - dot > 12) return FitText(name,font,width);
+            string ext = name.Substring(dot);
+            float remaining = width - MeasureLogical(ext,font);
+            if (remaining < MeasureLogical("M…",font)) return FitText(name,font,width);
+            return FitText(name.Substring(0,dot),font,remaining) + ext;
         }
 
         static string ShelfDisplayName(string path)

@@ -294,7 +294,7 @@ namespace VineWidget
         }
         internal static void CardHeading(Graphics g,RectangleF area,string title,bool docs,bool icon,int? exampleTone,bool branch){
             Font font=ShelfFace(true);
-            float gap=icon?30f:0f;
+            float gap=icon?28f:0f;
             if(area.Width<=gap+2)return;
             var glyph=new RectangleF(area.X,area.Y+(area.Height-20)*.5f,20,20);
             var label=new RectangleF(area.X+gap,area.Y,area.Width-gap,area.Height);

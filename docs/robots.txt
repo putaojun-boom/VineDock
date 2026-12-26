@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://putaojun-boom.github.io/VineDock/sitemap.xml

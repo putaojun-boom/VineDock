@@ -3,11 +3,22 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>VineDock 1.0.16 · Windows 11 桌面工具</title>
-<meta name="description" content="查看 VineDock 1.0.16 的程序坞、灵动岛、小组件和六种主题，了解如何保存图标布局、回到 Windows 原生桌面和检查更新。">
+<title>VineDock 1.0.17 · Windows 11 桌面工具</title>
+<link rel="canonical" href="https://putaojun-boom.github.io/VineDock/">
+<meta name="description" content="查看 VineDock 1.0.17 的程序坞、灵动岛、小组件和六种主题，了解如何保存图标布局、回到 Windows 原生桌面和检查更新。">
 <meta name="theme-color" content="#0a1618">
 <link rel="icon" href="assets/logo.png" type="image/png">
-<link rel="stylesheet" href="style.css?v=1016"><meta property="og:title" content="VineDock · 你的 Windows 11 桌面"><meta property="og:image" content="https://putaojun-boom.github.io/VineDock/assets/cover-1016.jpg">
+<link rel="stylesheet" href="style.css?v=2bd4ebc465fa">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="VineDock">
+<meta property="og:url" content="https://putaojun-boom.github.io/VineDock/">
+<meta property="og:title" content="VineDock · 你的 Windows 11 桌面">
+<meta property="og:description" content="为 Windows 11 设计的程序坞、灵动岛和桌面整理工具。">
+<meta property="og:image" content="https://putaojun-boom.github.io/VineDock/assets/cover-1016.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="VineDock · 你的 Windows 11 桌面">
+<meta name="twitter:description" content="为 Windows 11 设计的程序坞、灵动岛和桌面整理工具。">
+<meta name="twitter:image" content="https://putaojun-boom.github.io/VineDock/assets/cover-1016.jpg">
 </head>
 <body>
 
@@ -41,27 +52,27 @@
 <!-- ===== 首屏 ===== -->
 <section class="hero" id="top">
     <div class="hero-copy">
-      <a class="version" href="#release">Windows 11 <span></span> v1.0.16</a>
+      <a class="version" href="#release">Windows 11 <span></span> <span data-release="vversion">v1.0.17</span></a>
       <h1>VineDock</h1>
-      <p class="hero-lead"><span>程序坞、灵动岛、小组件，</span><span>在桌面各就各位。</span></p>
-      <div class="hero-actions"><a class="btn solid installer" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.0.16/VineDockSetup-1.0.16.exe" download="VineDockSetup-1.0.16.exe"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20" fill="currentColor"><path d="M0 0h9v9H0zM11 0h9v9h-9zM0 11h9v9H0zM11 11h9v9h-9z"/></svg>下载 Windows 版</a><a class="btn ghost" href="#features"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>体验回桌面</a></div>
-      <p class="install-note">12.1 MiB <span>·</span> 未签名 <span>·</span> <a href="#verify">校验文件</a></p>
+      <p class="hero-lead"><span>为 Windows 11 设计的</span><span>程序坞、灵动岛和桌面整理工具。</span></p>
+      <div class="hero-actions"><a class="btn solid installer" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.0.17/VineDockSetup-1.0.17.exe" download="VineDockSetup-1.0.17.exe"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20" fill="currentColor"><path d="M0 0h9v9H0zM11 0h9v9h-9zM0 11h9v9H0zM11 11h9v9h-9z"/></svg>下载 Windows 版</a><a class="btn ghost" href="#feature-desktop" data-feature-link="desktop"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>体验回桌面</a></div>
+      <p class="install-note"><span data-release="vversion">v1.0.17</span> <span>·</span> <span data-release="size">12.3 MiB</span> <span>·</span> 未签名 <span>·</span> <a href="#verify">校验文件</a></p>
     </div>
     <div class="try">
-      <div class="dock-scene" id="dock-preview"><div class="dock-canvas"><div class="dock-strip" role="group" aria-label="程序坞交互预览" aria-describedby="dock-tip"><div class="dock-base"></div><i class="dock-split"></i><button type="button" class="sample-icon" data-id="0" aria-label="文档" style="left:37.40234375%"><img src="assets/dock-documents.png" alt="" draggable="false"></button><button type="button" class="sample-icon" data-id="1" aria-label="邮件" style="left:45.60546875%"><img src="assets/dock-mail.png" alt="" draggable="false"><span class="lamp"></span></button><button type="button" class="sample-icon" data-id="2" aria-label="照片" style="left:53.80859375%"><img src="assets/dock-photos.png" alt="" draggable="false"></button><button type="button" class="sample-icon" data-id="3" aria-label="音乐" style="left:62.01171875%"><img src="assets/dock-music.png" alt="" draggable="false"><span class="lamp"></span></button><button type="button" class="sample-icon" data-id="4" aria-label="时钟" style="left:70.21484375%"><img src="assets/dock-clock.png" alt="" draggable="false"></button><button type="button" class="sample-icon" data-id="5" aria-label="日历" style="left:80.76171875%"><img src="assets/dock-calendar.png" alt="" draggable="false"><span class="lamp"></span></button><button type="button" class="sample-icon" data-id="6" aria-label="系统设置" style="left:88.96484375%"><img src="assets/dock-system-settings.png" alt="" draggable="false"></button><span class="dock-label" hidden></span></div></div></div>
-      <div class="hint"><span id="dock-tip"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 3 16 8-7 2-2 7Z"/></svg>悬停放大 · 轻点弹跳 · 长按拖动</span><button id="resetDock" hidden>恢复顺序</button></div>
+      <div class="dock-scene" id="dock-preview"><div class="dock-canvas"><div class="dock-strip" role="group" aria-label="程序坞交互预览" aria-describedby="dock-tip"><div class="dock-base"></div><i class="dock-split"></i><button type="button" class="sample-icon" data-id="0" data-tool="capture" aria-label="截屏" style="left:37.40234375%"><img src="assets/tool-capture.svg" alt="" draggable="false"></button><button type="button" class="sample-icon" data-id="1" data-tool="record" aria-label="录屏" style="left:45.60546875%"><img src="assets/tool-record.svg" alt="" draggable="false"></button><button type="button" class="sample-icon" data-id="2" data-tool="sort" aria-label="整理桌面" style="left:53.80859375%"><img src="assets/tool-sort.svg" alt="" draggable="false"></button><button type="button" class="sample-icon" data-id="3" data-tool="game" aria-label="游戏模式" style="left:62.01171875%"><img src="assets/tool-game.svg" alt="" draggable="false"></button><button type="button" class="sample-icon" data-id="4" data-tool="desktop" aria-label="显示桌面" style="left:70.21484375%"><img src="assets/tool-desktop.svg" alt="" draggable="false"></button><button type="button" class="sample-icon" data-id="5" data-tool="folder" aria-label="文件夹" style="left:80.76171875%"><img src="assets/tool-folder.svg" alt="" draggable="false"><span class="lamp"></span></button><button type="button" class="sample-icon" data-id="6" data-tool="music" aria-label="音乐" style="left:88.96484375%"><img src="assets/tool-music.svg" alt="" draggable="false"><span class="lamp"></span></button><span class="dock-label" hidden></span></div></div></div>
+      <div class="hint"><span id="dock-tip"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 3 16 8-7 2-2 7Z"/></svg>悬停放大 · 长按排序 · 点显示器体验回桌面</span><button id="resetDock" hidden>恢复顺序</button><span class="demo-safe" id="dock-safe">仅操作示例窗口，截屏和录屏不会访问你的屏幕</span><span id="dockLive" class="sr-only" aria-live="polite"></span></div>
     </div>
 </section><section class="section" id="features"><div class="wrap">
   <header class="sec-head"><p class="kicker">功能亮点</p><h2>桌面上的常用工具</h2></header>
   <div class="switches" role="group" aria-label="浏览功能"><button type="button" data-feature="desktop" aria-pressed="true" aria-controls="feature-desktop"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M12 17v4m-5 0h10"/></svg>回桌面</button><button type="button" data-feature="0" aria-pressed="false" aria-controls="feature-0"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="6"/><path d="M7 11v2m3-4v6m3-5v4m3-3v2"/></svg>灵动岛</button><button type="button" data-feature="1" aria-pressed="false" aria-controls="feature-1"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M3 11h18M12 11v10"/></svg>小组件</button><button type="button" data-feature="2" aria-pressed="false" aria-controls="feature-2"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M2 10h20M6 7h1m3 0h1"/></svg>菜单栏</button><button type="button" data-feature="3" aria-pressed="false" aria-controls="feature-3"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>图标整理</button></div>
   <div class="panels"><article class="card" id="feature-desktop">
   <div class="body"><h3>一键显示桌面</h3>
-    <p>点击程序坞中手柄右侧的显示器，收起窗口。再点一次，恢复刚才收起的窗口。</p>
-    <p class="demo-key"><kbd>Win</kbd> + <kbd>D</kbd>　系统快捷键</p>
-    <p>也可从电源菜单操作。想隐藏按钮，打开「设置 → 程序坞」即可。</p>
+    <p>点击程序坞中手柄右侧的显示器，收起窗口；再点一次，尝试撤销本次最小化。</p>
+    <p class="demo-key"><kbd>Win</kbd> + <kbd>D</kbd>　Windows 系统快捷键</p>
+    <p>四格图标是「整理桌面」，不会移动窗口。也可从电源菜单操作，或在「设置 → 程序坞」隐藏按钮。</p>
   </div>
   <div class="desktop-stage">
-    <div class="sample-windows" aria-hidden="true"><img src="assets/appearance-1010.png" alt=""><img src="assets/menubar-1010.png" alt=""></div>
+    <div class="sample-windows" aria-hidden="true"><img loading="lazy" decoding="async" width="1226" height="1099" src="assets/appearance-1010.png" alt=""><img loading="lazy" decoding="async" width="1226" height="1099" src="assets/menubar-1010.png" alt=""></div>
     <button type="button" id="desktop-switch" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M12 17v4m-5 0h10"/></svg><span>显示桌面</span></button>
     <p>网页演示，仅收起上方示例窗口</p>
   </div>
@@ -80,7 +91,7 @@
      <div class="media music-view"><div class="showcase">
  <div class="isle"><img id="islePreview" src="assets/island-music.png" alt="灵动岛音乐界面预览"></div>
  <div class="pick" role="group" aria-label="查看灵动岛不同界面"><button aria-pressed="true" data-panel="music">音乐</button><button aria-pressed="false" data-panel="focus">专注</button><button aria-pressed="false" data-panel="reminder">提醒</button></div>
- <p>灵动岛界面预览 · 示例数据</p></div><div hidden><img src="assets/island-1010.png" alt="灵动岛设置中的外观、提醒和专注倒计时"></div></div></article><article class="card" id="feature-1" hidden>
+ <p>灵动岛界面预览 · 示例数据</p></div><div hidden><img loading="lazy" decoding="async" width="1226" height="1099" src="assets/island-1010.png" alt="灵动岛设置中的外观、提醒和专注倒计时"></div></div></article><article class="card" id="feature-1" hidden>
      <div class="body"><h3>桌面小组件</h3>
 <p>翻页时钟显示时、分、秒和日期。日历可看农历与节日倒数。常用文档、工作收纳框和 GitHub 热榜也能放到桌面，位置摆好后可以固定。</p>
           <ul class="chips">
@@ -91,7 +102,7 @@
             <li>GitHub 热榜</li>
           </ul>
         </div>
-     <div class="media "><img src="assets/widgets-tone.png" width="800" height="830" alt="VineDock 小组件程序内置渲染（合成示意数据）：翻页时钟、日历与农历节日倒数、常用文档和工作收纳框，展示深色与浅色两种主题色调。"></div></article><article class="card" id="feature-2" hidden>
+     <div class="media "><img loading="lazy" decoding="async" src="assets/widgets-tone.png" width="800" height="830" alt="VineDock 小组件程序内置渲染（合成示意数据）：翻页时钟、日历与农历节日倒数、常用文档和工作收纳框，展示深色与浅色两种主题色调。"></div></article><article class="card" id="feature-2" hidden>
      <div class="body"><h3>顶部菜单栏</h3>
 <p>在「菜单栏」里调整顶栏高度和文字大小，按需显示 CPU、内存、磁盘与网速读数。右侧项目可以重新排序。</p>
           <ul class="chips">
@@ -101,7 +112,7 @@
             <li>控制中心入口</li>
           </ul>
         </div>
-     <div class="media "><img src="assets/menubar-1010.png" alt="菜单栏设置中的高度、状态读数和右侧项目顺序"></div></article><article class="card" id="feature-3" hidden>
+     <div class="media "><img loading="lazy" decoding="async" width="1226" height="1099" src="assets/menubar-1010.png" alt="菜单栏设置中的高度、状态读数和右侧项目顺序"></div></article><article class="card" id="feature-3" hidden>
      <div class="body"><h3>桌面图标整理</h3>
 <p>选择排列方式即可整理桌面。按名称从顶部横排，按类型左右分区，或把最近修改的文件放在右下角。也可使用居中网格、右侧竖排，或恢复保存的自定义布局。</p>
           <ul class="chips">
@@ -110,7 +121,23 @@
 <li>布局锁定与恢复</li>
           </ul>
         </div>
-     <div class="media "><img src="assets/desktop-sort-settings.jpg" width="1140" height="475" alt="VineDock「设置 → 通用」程序内置渲染：桌面整理方式、恢复自定义布局、锁定自定义布局与保存当前桌面摆放为自定义。"></div></article></div>
+     <div class="media "><img loading="lazy" decoding="async" src="assets/desktop-sort-settings.jpg" width="1140" height="475" alt="VineDock「设置 → 通用」程序内置渲染：桌面整理方式、恢复自定义布局、锁定自定义布局与保存当前桌面摆放为自定义。"></div>
+     <div class="layout-demo" id="layout-demo" aria-labelledby="layoutDemoTitle">
+       <div class="ld-head">
+         <h4 id="layoutDemoTitle">试试恢复自定义布局</h4>
+         <p>先打乱图标，再点恢复。锁定只保护保存的布局，随时可以整理。</p>
+       </div>
+       <div class="ld-grid" id="layoutGrid" role="group" aria-label="桌面图标示例，4 列 2 行共 8 个">
+         <span class="ld-icon" data-key="0"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h4"/></svg>文档</span><span class="ld-icon" data-key="1"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="m3 7 9 6 9-6"/></svg>邮件</span><span class="ld-icon" data-key="2"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="9" r="2"/><path d="m4 17 5-4 3 3 4-6 5 7"/></svg>照片</span><span class="ld-icon" data-key="3"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 17V6l10-2v11M9 9l10-2"/><ellipse cx="6" cy="17" rx="3" ry="2.5"/><ellipse cx="16" cy="15" rx="3" ry="2.5"/></svg>音乐</span><span class="ld-icon" data-key="4"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>时钟</span><span class="ld-icon" data-key="5"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-13 5h.1m4 0h.1m4 0h.1"/></svg>日历</span><span class="ld-icon" data-key="6"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg>设置</span><span class="ld-icon" data-key="7"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M10 10v10"/></svg>表格</span>
+       </div>
+       <div class="ld-actions">
+         <button type="button" class="btn-ish" id="layoutShuffle">打乱图标</button>
+         <button type="button" class="btn-ish" id="layoutRestore">恢复自定义布局</button>
+         <button type="button" class="btn-ish" id="layoutLock" aria-pressed="true">布局锁：已锁定</button>
+         <button type="button" class="btn-ish" id="layoutSave" disabled>保存当前摆放</button>
+       </div>
+       <p class="ld-status" id="layoutStatus" role="status" aria-live="polite">已锁定保存。可直接打乱图标，再恢复原布局。</p>
+     </div></article></div>
   <div class="more" aria-label="更多功能">
     <div class="item"><span class="ico" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="20" height="10" rx="4"/><path d="M7 12h.3m4.7 0h.3m4.7 0h.3" stroke-width="3"/></svg></span><div><h3><a href="#dock-preview">程序坞</a></h3><p>固定常用应用，悬停预览窗口，拖动图标调整顺序。首页可试用放大和排序，演示不会打开应用。</p></div></div>
       <div class="item">
@@ -167,6 +194,24 @@
 
     </div>
   </div>
+
+  <div class="micro-demo" id="microDemo">
+    <div class="md-head">
+      <h3>产品细节短演示</h3>
+      <p>三步无声演示，全部为示例数据，不含真实窗口或个人文件。点按钮切换；开启“减少动态效果”时自动静止。</p>
+    </div>
+    <div class="md-tabs" role="group" aria-label="选择短演示">
+      <button type="button" class="btn-ish" data-md="preview" aria-pressed="true">悬停预览</button>
+      <button type="button" class="btn-ish" data-md="layout" aria-pressed="false">恢复布局</button>
+      <button type="button" class="btn-ish" data-md="progress" aria-pressed="false">灵动岛进度</button>
+    </div>
+    <div class="md-stage" id="mdStage" data-step="preview">
+      <div class="md-scene md-preview" aria-hidden="true"><span class="md-win w1">窗口预览</span><span class="md-win w2">当前窗口</span><span class="md-dockchip">音乐</span></div>
+      <div class="md-scene md-layout" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="md-scene md-progress" aria-hidden="true"><div class="md-island"><span class="md-track"><i></i></span><b>01:12 / 03:45</b></div></div>
+    </div>
+    <p class="md-caption" id="mdCaption" role="status" aria-live="polite">悬停预览：鼠标靠近程序坞图标时显示窗口缩略图，移开即收起。</p>
+  </div>
 </section>
 
 <!-- ===== 外观主题 ===== -->
@@ -175,33 +220,38 @@
     <header class="sec-head">
       <p class="kicker">外观主题</p>
       <h2>为壁纸挑一套配色</h2>
-<p class="lead">选择下方主题查看配色，在 VineDock 的「设置 → 外观」里应用。</p>
+<p class="lead">选择下方主题，上方主预览会同步切换配色；在 VineDock 的「设置 → 外观」里应用。</p>
     </header>
 
-    <div class="theme-grid" role="group" aria-label="外观主题">
+    <figure class="theme-preview" id="themePreview">
+      <img id="themePreviewImg" src="assets/theme-mist-night.png" width="640" height="256" alt="「雾岛·夜」主题主预览：深青夜色下的程序坞。">
+      <figcaption><strong id="themePreviewName">雾岛·夜</strong><span id="themePreviewDesc">深青底色配珊瑚橙强调色。</span></figcaption>
+    </figure>
+
+    <div class="theme-grid" role="group" aria-label="外观主题，左右方向键切换">
       <button class="theme-card" type="button" data-theme="glass" aria-pressed="false">
-        <img src="assets/theme-glass.png" width="484" height="194" alt="「液态玻璃」主题预览：浅蓝天空与雪山背景，半透明的程序坞。">
+        <img loading="lazy" decoding="async" src="assets/theme-glass.png" width="484" height="194" alt="「液态玻璃」主题预览：浅蓝天空与雪山背景，半透明的程序坞。">
         <span class="meta"><strong>液态玻璃</strong><span>浅色玻璃</span></span>
       </button>
       <button class="theme-card" type="button" data-theme="midnight" aria-pressed="false">
-        <img src="assets/theme-midnight.png" width="484" height="194" alt="「午夜玻璃」主题预览：深蓝紫夜空与圆月，暗色的程序坞。">
+        <img loading="lazy" decoding="async" src="assets/theme-midnight.png" width="484" height="194" alt="「午夜玻璃」主题预览：深蓝紫夜空与圆月，暗色的程序坞。">
         <span class="meta"><strong>午夜玻璃</strong><span>深蓝夜色与月光蓝强调色</span></span>
       </button>
       <button class="theme-card" type="button" data-theme="mist-day" aria-pressed="false">
-        <img src="assets/theme-mist-day.png" width="484" height="194" alt="「雾岛·昼」主题预览：暖白色的日间山湖与浅色程序坞。">
+        <img loading="lazy" decoding="async" src="assets/theme-mist-day.png" width="484" height="194" alt="「雾岛·昼」主题预览：暖白色的日间山湖与浅色程序坞。">
         <span class="meta"><strong>雾岛·昼</strong><span>暖白底色与朱红强调色</span></span>
       </button>
       <button class="theme-card" type="button" data-theme="mist-night" aria-pressed="true">
-        <img src="assets/theme-mist-night.png" width="484" height="194" alt="「雾岛·夜」主题预览：深青色夜空、圆月与暗色程序坞。">
+        <img loading="lazy" decoding="async" src="assets/theme-mist-night.png" width="484" height="194" alt="「雾岛·夜」主题预览：深青色夜空、圆月与暗色程序坞。">
         <span class="meta"><strong>雾岛·夜</strong><span>深青底色与珊瑚橙强调色</span></span>
 
       </button>
       <button class="theme-card" type="button" data-theme="paper" aria-pressed="false">
-        <img src="assets/theme-paper.png" width="484" height="194" alt="「雪白」主题预览：浅灰白雪山背景与纯白程序坞。">
+        <img loading="lazy" decoding="async" src="assets/theme-paper.png" width="484" height="194" alt="「雪白」主题预览：浅灰白雪山背景与纯白程序坞。">
         <span class="meta"><strong>雪白</strong><span>纯白卡片与海蓝强调色</span></span>
       </button>
       <button class="theme-card" type="button" data-theme="invisible" aria-pressed="false">
-        <img src="assets/theme-invisible.png" width="484" height="194" alt="「隐形」主题预览：去掉底板与描边的程序坞，图标直接浮在壁纸上。">
+        <img loading="lazy" decoding="async" src="assets/theme-invisible.png" width="484" height="194" alt="「隐形」主题预览：去掉底板与描边的程序坞，图标直接浮在壁纸上。">
         <span class="meta"><strong>隐形</strong><span>无底板、无描边，只留图标与文字</span></span>
       </button>
     </div>
@@ -210,7 +260,7 @@
 
     <div class="split">
       <figure class="frame">
-<img src="assets/appearance-1010.png" alt="1.0.10 外观页中六个主题、收纳框文字样式与强调色">
+<img loading="lazy" decoding="async" width="1226" height="1099" src="assets/appearance-1010.png" alt="1.0.10 外观页中六个主题、收纳框文字样式与强调色">
 <figcaption>VineDock 设置 → 外观 · 1.0.10 界面示例</figcaption>
       </figure>
       <div class="split-copy">
@@ -263,6 +313,25 @@
     </div>
 
 <p class="mode-note">待机时打开设置或发起投屏，VineDock 会先询问是否恢复完整桌面。选择「否」可以继续待机。</p>
+
+    <div class="standby-demo" id="standbyDemo">
+      <div class="sd-copy">
+        <h3>手动游戏模式：收起什么，留下什么</h3>
+        <p>开启后，程序坞、顶栏、灵动岛和后台轮询收起，任务栏交还 Windows；托盘图标、恢复快捷键和你的桌面文件都保留。再按一次 <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>G</kbd> 或双击托盘图标即可恢复，不承诺游戏零掉帧。</p>
+        <p class="sd-status" id="standbyStatus" role="status" aria-live="polite">当前：完整桌面（演示未开启）</p>
+      </div>
+      <div class="sd-stage" id="standbyStage" data-state="off" aria-label="手动游戏模式前后对比示意">
+        <span class="sd-layer sd-bar">顶栏</span>
+        <span class="sd-layer sd-island">灵动岛</span>
+        <span class="sd-layer sd-dock">程序坞</span>
+        <span class="sd-layer sd-taskbar">Windows 原生任务栏</span>
+        <span class="sd-layer sd-tray">托盘入口 · Ctrl + Alt + G 恢复</span>
+      </div>
+      <div class="sd-foot">
+        <button type="button" class="btn-ish" id="standbyToggle" aria-pressed="false">开启手动游戏模式</button>
+        <span class="sd-note">网页演示，不捕获系统快捷键，也不代表真实系统窗口。</span>
+      </div>
+    </div>
   </div>
 </section>
 
@@ -271,9 +340,16 @@
   <div class="wrap release">
     <div class="rel-side">
       <p class="kicker">版本更新</p>
-      <h2 class="vernum">v1.0.16</h2>
-<p class="rel-date">2026-12-26 · 正式版</p><div class="release-tools"><a class="btn solid installer" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.0.16/VineDockSetup-1.0.16.exe" download="VineDockSetup-1.0.16.exe"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20" fill="currentColor"><path d="M0 0h9v9H0zM11 0h9v9h-9zM0 11h9v9H0zM11 11h9v9h-9z"/></svg>下载 Windows 版</a><a class="repo" href="https://vinedock.largepopcorn1024.chatgpt.site/downloads/VineDockSetup-1.0.16.exe">备用下载</a></div>
-<nav class="release-more" aria-label="其他下载"><a class="repo" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.0.16/VineUninstall-1.0.16.exe">卸载器</a><a class="repo" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.0.16/VineDock-1.0.16-release.zip">完整发布包</a><a class="repo" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.0.16/VineDock-1.0.16-source.zip">源码</a></nav><p class="lead">新增显示桌面按钮，修复连续点击和更新文件选择问题，升级时保留你的登录启动偏好。</p>
+      <h2 class="vernum">v1.0.17</h2>
+<p class="rel-date">2026-12-27 · 正式版</p>
+<p class="rel-sys">适用 Windows 11 · <span data-release="size">12.3 MiB</span> · 未签名 · <a href="#verify">校验值</a></p>
+<div class="release-tools"><a class="btn solid installer" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.0.17/VineDockSetup-1.0.17.exe" download="VineDockSetup-1.0.17.exe"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20" fill="currentColor"><path d="M0 0h9v9H0zM11 0h9v9h-9zM0 11h9v9H0zM11 11h9v9h-9z"/></svg>下载 Windows 版</a><a class="repo" href="https://vinedock.largepopcorn1024.chatgpt.site/downloads/VineDockSetup-1.0.17.exe">备用下载</a></div>
+<p class="lead">改进显示桌面与图标撤销，修复更新跳转和录屏结果误报，优化歌词缓存与小组件排版。</p>
+<details class="release-dev">
+  <summary>给维护人员：卸载器、完整发布包与源码</summary>
+  <nav class="release-more" aria-label="其他下载"><a class="repo" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.0.17/VineUninstall-1.0.17.exe">卸载器（默认保留设置）</a><a class="repo" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.0.17/VineDock-1.0.17-release.zip">完整发布包</a><a class="repo" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.0.17/VineDock-1.0.17-source.zip">源码包</a></nav>
+  <p class="dev-note">日常安装只需要上面的「下载 Windows 版」。卸载器仅在卸载时使用；源码包与完整发布包供查阅和分发。</p>
+</details>
     </div>
     <div class="rel-main">
       <ol class="rel-list">
@@ -282,7 +358,7 @@
 <li><div><h3>在线升级</h3><p>进入「设置 → 备份与关于 → 在线更新」，检查更新并确认安装。升级完成后 VineDock 会自动重新启动。</p></div></li>
 <li><div><h3>安装包核对</h3><p>新版只选择与发布版本匹配的安装器。如果缺少安装包，会停止更新并提示。</p></div></li>
 </ol>
-<div class="rel-note" id="verify"><b>安装包校验 · SHA-256</b><p>安装程序尚未进行代码签名。请在运行前核对文件名和校验值。</p><code>VineDockSetup-1.0.16.exe</code><code>C3B548EAF1023A24B3DF6F677189E38C280139E3DEFC57369B28AFDA0906C8B0</code><a class="repo" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.0.16/SHA256SUMS.txt">下载 GitHub 校验清单</a></div>
+<div class="rel-note" id="verify"><b>安装包校验 · SHA-256</b><p>安装程序尚未进行代码签名。请在运行前核对文件名和校验值，也不要为运行它而关闭 Windows 安全防护。</p><code>VineDockSetup-1.0.17.exe</code><code id="sha256Value" data-sha="698a096a5a4f05190e9457ddccae704687e4f648023c74f0328a8a67fd1cd557">698A096A5A4F05190E9457DDCCAE704687E4F648023C74F0328A8A67FD1CD557</code><div class="verify-actions"><a class="repo" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.0.17/SHA256SUMS.txt">下载 GitHub 校验清单</a><button type="button" class="copy-btn" id="copySha">复制校验值</button></div></div>
     </div>
   </div>
 </section>
@@ -296,7 +372,7 @@
 
     </header>
 
-    <div class="faq"><details><summary>显示桌面和整理桌面有什么区别？</summary><div class="a"><p>显示器按钮调用 Windows 的显示桌面功能，收起窗口，不移动桌面图标。四格图标才是整理桌面。需要恢复窗口时，再次点击显示器按钮。</p></div></details>
+    <div class="faq"><details><summary>显示桌面和整理桌面有什么区别？</summary><div class="a"><p>显示器按钮调用 Windows 的显示桌面功能，收起窗口，不移动桌面图标；再点一次，尝试撤销本次最小化。四格图标才是整理桌面，两者互不影响。Win + D 是 Windows 系统自带的显示桌面快捷键。</p></div></details>
       <details open>
 <summary>怎么隐藏程序坞底板？</summary>
         <div class="a">
@@ -339,19 +415,43 @@
       <details>
         <summary>VineDock 会联网吗？</summary>
         <div class="a">
-<p>点击检查更新会访问配置的更新源。歌词查询、GitHub 热榜、网站图标和投屏等功能也可能需要网络。歌词与网站图标的联网选项可在设置中调整。</p>
+<p>点击检查更新会访问配置的更新源。歌词查询、GitHub 热榜、网站图标和投屏等功能也可能需要网络。歌词与网站图标的联网选项可在设置中调整；不开启这些功能时，程序坞、桌面整理和主题仍可正常使用。完整清单见 <a class="repo" href="privacy.html">隐私与联网说明</a>。</p>
         </div>
       </details>
       <details>
         <summary>支持哪些系统？在哪里下载安装包？</summary>
         <div class="a">
-<p>VineDock 面向 Windows 11。请在 <a class="repo" href="https://github.com/putaojun-boom/VineDock/releases/tag/v1.0.16">GitHub 正式发布页</a> 核对版本和附件。也可直接<a class="repo" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.0.16/VineDockSetup-1.0.16.exe" download>下载 1.0.16 安装包</a>。</p>
+<p>VineDock 面向 Windows 11。请在 <a class="repo" href="https://github.com/putaojun-boom/VineDock/releases/tag/v1.0.17">GitHub 正式发布页</a> 核对版本和附件。也可直接<a class="repo" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.0.17/VineDockSetup-1.0.17.exe" download>下载 1.0.17 安装包</a>。</p>
         </div>
             </details>
       <details>
 <summary>进入游戏前如何减少桌面干扰？</summary>
         <div class="a">
 <p>建议先结束录屏等任务，再开启手动游戏模式。切换其他窗口使用 Windows 的 Alt + Tab。独占全屏切换还受游戏和分辨率影响，无法保证所有游戏都能稳定切回。</p>
+        </div>
+      </details>
+      <details>
+        <summary>安装前要检查什么？</summary>
+        <div class="a">
+<p>安装包尚未进行代码签名，Windows 可能提示“未知发布者”。请先核对文件名与 <a class="repo" href="#verify">SHA-256 校验值</a>，确认一致后再运行；不要为此关闭系统安全防护。</p>
+        </div>
+      </details>
+      <details>
+        <summary>卸载时会不会删掉我的设置？</summary>
+        <div class="a">
+<p>默认只删除程序文件，保留配置目录中的设置、自定义布局和备份；只有显式使用清除参数时才会删除设置。卸载器放在“版本下载”的「给维护人员」区域内，日常安装只需要主下载按钮。</p>
+        </div>
+      </details>
+      <details>
+        <summary>怎么反馈问题？会收集日志吗？</summary>
+        <div class="a">
+<p>请到 <a class="repo" href="https://github.com/putaojun-boom/VineDock/issues">GitHub Issues</a> 反馈，并写明 VineDock 版本、Windows 版本、复现步骤和期望结果。默认不需要上传日志，也不要附带包含个人内容的文件。</p>
+        </div>
+      </details>
+      <details>
+        <summary>第一次使用怎么上手？</summary>
+        <div class="a">
+<p>安装并启动后，程序坞出现在屏幕底部，顶栏和灵动岛按设置显示。想回到 Windows 原生桌面，按 <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>G</kbd> 或双击托盘图标恢复；完全退出在托盘右键菜单里。已有配置升级不会重置布局与设置，也不会重复弹出引导。</p>
         </div>
       </details>
     </div>
@@ -369,12 +469,13 @@
         <span>让桌面，焕然一新</span>
       </div>
     </div>
-<p class="f-note">© 2026 VineDock · 1.0.16<br>Windows 11 桌面工具</p>
+<nav class="f-links" aria-label="页脚链接"><a href="privacy.html">隐私与联网说明</a><a href="license.html">许可与素材来源</a><a href="https://github.com/putaojun-boom/VineDock/issues">反馈问题</a><a href="https://github.com/putaojun-boom/VineDock">GitHub</a></nav>
+<p class="f-note">© 2026 VineDock · <span data-release="version">1.0.17</span><br>Windows 11 桌面工具</p>
 <a class="to-top" href="#top">回到顶部</a>
   </div>
 </footer>
 
-<script src="app.js?v=1016"></script>
-<script src="dock.js?v=16"></script>
+<script src="app.js?v=33247522d4b6"></script>
+<script src="dock.js?v=a5be78208ff1"></script>
 </body>
 </html>

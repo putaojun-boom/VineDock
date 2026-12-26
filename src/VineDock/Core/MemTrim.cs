@@ -10,6 +10,21 @@ namespace VineDock
     {
         static Timer timer;
 
+        [StructLayout(LayoutKind.Sequential)] struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
+        [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
+
+        // 1.0.17 G02: milliseconds since the last keyboard/mouse input; uint.MaxValue when unknown.
+        public static uint IdleMs()
+        {
+            try
+            {
+                var li = new LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO)) };
+                if (!GetLastInputInfo(ref li)) return uint.MaxValue;
+                return unchecked((uint)Environment.TickCount - li.dwTime);
+            }
+            catch { return uint.MaxValue; }
+        }
+
         [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
         [DllImport("psapi.dll")] static extern bool EmptyWorkingSet(IntPtr process);
         [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);

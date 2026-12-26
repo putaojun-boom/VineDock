@@ -422,6 +422,14 @@ namespace VineDock
                 menu.Close();
                 DesktopIcons.Arrange("custom",done);
             }));
+            if(DesktopIcons.CanUndoArrange)
+            {
+                items.Add(PowerItem("↶ 撤销上次整理（恢复整理前位置）",delegate
+                {
+                    menu.Close();
+                    DesktopIcons.UndoLastArrange(done);
+                }));
+            }
             var gate=DesktopIcons.LayoutLock;
             var toggle=new LayoutLockItem { Padding=new Padding(2,3,2,3) };
             var save=new LayoutActionItem { Text="保存当前摆放为自定义", Padding=new Padding(2,3,2,3) };
@@ -708,7 +716,10 @@ namespace VineDock
                     });
                 };
 
-                menu.Items.Add(PowerItem("显示桌面 / 恢复窗口    Win + D", delegate { BeginInvoke((Action)ToggleDesktop); }));
+                menu.Items.Add(PowerItem("显示桌面（收起窗口，再点尝试撤销）", delegate { BeginInvoke((Action)ToggleDesktop); }));
+                ToolStripMenuItem desktopHint = PowerItem("Win + D 是 Windows 系统快捷键", null);
+                desktopHint.Enabled = false;
+                menu.Items.Add(desktopHint);
                 menu.Items.Add(PowerItem("截图", delegate { try { ScreenCapture.Screenshot(); } catch { } }));
                 menu.Items.Add(PowerItem("录像", delegate { try { ScreenCapture.ToggleRecord(); } catch { } }));
                 menu.Items.Add(new ToolStripSeparator());

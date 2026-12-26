@@ -161,6 +161,18 @@ namespace VineDock
         static readonly HashSet<string> pending = new HashSet<string>(StringComparer.Ordinal);
         static readonly Dictionary<string, int> failedAt = new Dictionary<string, int>(StringComparer.Ordinal);
         public static event Action Changed;
+        static int generation;
+
+        internal static void ClearCache()
+        {
+            lock (gate)
+            {
+                generation++;
+                cache.Clear();
+                pending.Clear();
+                failedAt.Clear();
+            }
+        }
 
         public static string Key(string title, string artist, long songId)
         {
@@ -191,6 +203,7 @@ namespace VineDock
         {
             if (string.IsNullOrWhiteSpace(title)) return;
             if (!SetCfg.GetBool("online-lyrics", true)) return;
+            int requestGeneration;
             string key = Key(title, artist, songId);
             lock (gate)
             {
@@ -198,6 +211,7 @@ namespace VineDock
                 int failed;
                 if (failedAt.TryGetValue(key, out failed) && unchecked(Environment.TickCount - failed) < 120000) return;
                 failedAt.Remove(key);
+                requestGeneration = generation;
                 pending.Add(key);
             }
 
@@ -217,6 +231,7 @@ namespace VineDock
                 catch (Exception ex) { lines = null; Program.Log("LYRICS failed " + ex.GetType().Name); }
                 lock (gate)
                 {
+                    if (requestGeneration != generation) return;
                     pending.Remove(key);
                     if (lines == null)
                     {
@@ -385,62 +400,31 @@ namespace VineDock
             return null;
         }
 
-        static string Download(string url)
-        {
-            for (int direct = 0; direct < 2; direct++)
-            {
-                try
-                {
-                    try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch { }
-                    using (var wc = NewClient(direct == 1))
-                        return wc.DownloadString(url);
-                }
-                catch (Exception ex) { Program.Log("LYRICS http " + VineDockLog.SafeUrl(url) + " " + VineDockLog.SafeError(ex)); }
-            }
-            return null;
-        }
+        static string Download(string url) { return Download(url, null); }
 
         static string Download(string url, string form)
         {
-            for (int direct = 0; direct < 2; direct++)
+            try
             {
-                try
+                var req = (HttpWebRequest)WebRequest.Create(url);
+                req.Timeout = req.ReadWriteTimeout = 4000;
+                req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+                req.UserAgent = "VineDock/" + OnlineUpdate.CurrentVersion();
+                req.Referer = "https://music.163.com/";
+                req.Accept = "application/json, text/plain, */*";
+                if (form != null)
                 {
-                    try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch { }
-                    using (var wc = NewClient(direct == 1))
-                    {
-                        wc.Headers[HttpRequestHeader.ContentType] = "application/x-www-form-urlencoded";
-                        return wc.UploadString(url, "POST", form);
-                    }
+                    byte[] data = Encoding.UTF8.GetBytes(form);
+                    req.Method = "POST";
+                    req.ContentType = "application/x-www-form-urlencoded";
+                    req.ContentLength = data.Length;
+                    using (var output = req.GetRequestStream()) output.Write(data, 0, data.Length);
                 }
-                catch (Exception ex) { Program.Log("LYRICS http " + VineDockLog.SafeUrl(url) + " " + VineDockLog.SafeError(ex)); }
+                using (var response = req.GetResponse())
+                using (var input = response.GetResponseStream()) return Lyrics.ReadLimited(input);
             }
-            return null;
+            catch (Exception ex) { Program.Log("LYRICS http " + VineDockLog.SafeError(ex)); return null; }
         }
-
-        sealed class LyricsClient : WebClient
-        {
-            protected override WebRequest GetWebRequest(Uri uri)
-            {
-                var request=base.GetWebRequest(uri);
-                request.Timeout=4000;
-                var http=request as HttpWebRequest;
-                if(http!=null) http.ReadWriteTimeout=4000;
-                return request;
-            }
-        }
-        static WebClient NewClient(bool direct)
-        {
-            var wc = new LyricsClient();
-            wc.Encoding = Encoding.UTF8;
-            wc.Headers[HttpRequestHeader.UserAgent] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36";
-            wc.Headers[HttpRequestHeader.Referer] = "https://music.163.com/";
-            wc.Headers[HttpRequestHeader.Accept] = "application/json, text/plain, */*";
-            // A stale system proxy is common on office PCs. Retry the request without it.
-            if (direct) wc.Proxy = null;
-            return wc;
-        }
-
 
         static string CleanArtist(string artist)
         {
@@ -1061,8 +1045,21 @@ namespace VineDock
         internal volatile bool FullscreenHidden;
         internal void SetFullscreenHidden(bool hidden)
         {
+            bool wasHidden = FullscreenHidden;
             FullscreenHidden = hidden;
-            if (hidden && Visible) Hide();
+            if (hidden)
+            {
+                // An immersive window covers the island: stop the frame timer instead of letting it
+                // tick behind the fullscreen app. The relay calls back with hidden=false when the
+                // fullscreen window goes away; that restarts the timer.
+                if (timer != null && timer.Enabled) timer.Stop();
+                if (Visible) Hide();
+            }
+            else if (wasHidden && !GamePaused && timer != null && !timer.Enabled)
+            {
+                timer.Interval = 15;
+                timer.Start();
+            }
         }
         internal void SuspendForGame()
         {
@@ -1093,7 +1090,7 @@ namespace VineDock
             capsState=(Win32.GetAsyncKeyState(VK_CAPITAL)&1)!=0;
             lastStatusTick=lastDeviceTick=lastMediaTick=null;
             timer.Interval=15;
-            if (!timer.Enabled) timer.Start();
+            if (!FullscreenHidden && !timer.Enabled) timer.Start();
             if (capsHook != IntPtr.Zero) return;
             try
             {
@@ -1271,9 +1268,24 @@ namespace VineDock
             catch { }
         }
 
+        string clearedLyricKey;
+        internal void ClearLyricDisplay()
+        {
+            if (InvokeRequired) { BeginInvoke((Action)ClearLyricDisplay); return; }
+            LyricsService.ClearCache();
+            clearedLyricKey = lyricKey;
+            lyrics = null;
+            lyricRow = -1;
+            wordAnimating = lyricMoving = false;
+            lyricsUnavailable = false;
+            if (!GamePaused && Visible) Redraw();
+        }
+
         void UpdateLyrics()
         {
             string key = media == null ? "" : LyricsService.Key(media.Title, media.Artist, media.SongId);
+            if (key == clearedLyricKey) return;
+            clearedLyricKey = null;
             if (key != lyricKey)
             {
                 lyricRow=-1;

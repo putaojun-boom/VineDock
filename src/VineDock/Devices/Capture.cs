@@ -1,5 +1,5 @@
 // One-click screenshot and screen recording for the menu bar and Control Center.
-// Screenshot: whole screen -> clipboard + Pictures\VineDock Captures. Record: ffmpeg (if installed) -> mp4, otherwise Game Bar (Win+Alt+R).
+// Screenshot: whole screen -> clipboard + Pictures\VineDock Captures. Record: ffmpeg (if installed) -> mp4, otherwise built-in MJPEG AVI.
 
 using System;
 using System.Diagnostics;
@@ -8,6 +8,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -16,8 +17,10 @@ namespace VineDock
     static class ScreenCapture
     {
         static Process rec;
+        static string recPath;
         static AviRecorder aviRec;
-        static volatile bool gameBarRec;
+        enum RecordingPhase { Idle, Starting, Active, Finishing }
+        static volatile RecordingPhase phase;
         static DateTime recStartedAt;
         static RecordingBadge badge;
 
@@ -32,7 +35,8 @@ namespace VineDock
         public static bool TileShot { get { return Flag("capture-tile-shot"); } set { SetCfg.SetBool("capture-tile-shot", value); } }
         public static bool TileRec { get { return Flag("capture-tile-rec"); } set { SetCfg.SetBool("capture-tile-rec", value); } }
 
-        public static bool Recording { get { return gameBarRec || (rec != null && !rec.HasExited) || (aviRec != null && aviRec.Running); } }
+        // Keep the update interlock until the encoder has closed its file and validation completes.
+        public static bool Recording { get { return phase != RecordingPhase.Idle; } }
 
         public static string RecordingTime
         {
@@ -210,65 +214,114 @@ namespace VineDock
         }
 
 
+        // All start/stop transitions happen on the Forms thread. The worker owns the
+        // detached process until it has finished writing, even if the user clicks again.
         public static void ToggleRecord()
         {
+            if (phase == RecordingPhase.Finishing || phase == RecordingPhase.Starting)
+            {
+                Toast("录制状态正在切换，请稍候。");
+                return;
+            }
+            if (phase == RecordingPhase.Active) { FinishRecording(true); return; }
+            phase = RecordingPhase.Starting;
             try
             {
-                if (gameBarRec)
-                {
-                    gameBarRec = false;
-                    StopRecordingUi();
-                    WinUtil.Combo(0x5B, 0x12, (byte)'R');
-                    Toast("录制已停止，已保存");
-                    return;
-                }
-                if (aviRec != null)
-                {
-                    AviRecorder a = aviRec; aviRec = null;
-                    StopRecordingUi();
-                    ThreadPool.QueueUserWorkItem(_ =>
-                    {
-                        a.Stop();
-                        if (a.Error != null) Toast("录制失败：" + a.Error.Message);
-                        else Toast("录制已停止，已保存");
-                    });
-                    return;
-                }
-                if (rec != null && !rec.HasExited)
-                {
-                    Process p = rec; rec = null;
-                    StopRecordingUi();
-                    try { p.StandardInput.Write("q"); p.StandardInput.Flush(); } catch { }
-                    ThreadPool.QueueUserWorkItem(_ => { if (!p.WaitForExit(8000)) { try { p.Kill(); } catch { } } Toast("录制已保存"); });
-                    return;
-                }
                 string ff = FindFfmpeg();
+                var ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
+                string path = Path.Combine(Dir(), "Recording " + DateTime.Now.ToString("yyyy-MM-dd HH.mm.ss.fff")
+                    + "-" + Guid.NewGuid().ToString("N").Substring(0, 6) + (ff == null ? ".avi" : ".mp4"));
+                recPath = path;
                 if (ff == null)
                 {
-                    // Record with the built-in MJPEG AVI writer. Game Bar is avoided
-                    // entirely because its floating capture-status widget is another
-                    // visible timer and cannot be hidden reliably.
-                    string aviPath = Path.Combine(Dir(), "Recording " + DateTime.Now.ToString("yyyy-MM-dd HH.mm.ss") + ".avi");
-                    var a = new AviRecorder(aviPath, 8);
-                    aviRec = a;
-                    StartRecordingUi();
+                    var a = aviRec = new AviRecorder(path, 8);
+                    a.Completed += delegate { PostEnded(ui, a); };
                     a.Start();
-                    Toast("已开始录制");
-                    return;
                 }
-                string path = Path.Combine(Dir(), "Recording " + DateTime.Now.ToString("yyyy-MM-dd HH.mm.ss") + ".mp4");
-                var psi = new ProcessStartInfo(ff, "-y -f gdigrab -framerate 30 -i desktop -c:v libx264 -preset ultrafast -pix_fmt yuv420p \"" + path + "\"")
-                { UseShellExecute = false, RedirectStandardInput = true, CreateNoWindow = true };
-                rec = Process.Start(psi);
-                if (rec == null) throw new Exception("ffmpeg did not start");
+                else
+                {
+                    var psi = new ProcessStartInfo(ff, "-n -f gdigrab -framerate 30 -i desktop -c:v libx264 -preset ultrafast -pix_fmt yuv420p \"" + path + "\"")
+                    { UseShellExecute = false, RedirectStandardInput = true, CreateNoWindow = true };
+                    var p = rec = new Process { StartInfo = psi, EnableRaisingEvents = true };
+                    p.Exited += delegate { PostEnded(ui, p); };
+                    if (!p.Start()) throw new IOException("录制器未能启动。");
+                }
+                phase = RecordingPhase.Active;
                 StartRecordingUi();
                 Toast("已开始录制");
             }
             catch (Exception e)
             {
+                if (rec != null) rec.Dispose();
+                rec = null; aviRec = null; recPath = null;
                 StopRecordingUi();
-                Toast("录制失败：" + e.Message);
+                phase = RecordingPhase.Idle;
+                Toast("录制失败。" + e.Message);
             }
+        }
+
+        static void PostEnded(SynchronizationContext ui, object owner)
+        {
+            try
+            {
+                ui.Post(delegate
+                {
+                    if (phase == RecordingPhase.Active && (ReferenceEquals(owner, rec) || ReferenceEquals(owner, aviRec)))
+                        FinishRecording(false);
+                }, null);
+            }
+            catch (InvalidOperationException) { } // application is closing
+        }
+
+        static void FinishRecording(bool requested)
+        {
+            phase = RecordingPhase.Finishing;
+            var a = aviRec; var p = rec; string path = recPath;
+            rec = null; aviRec = null; recPath = null;
+            StopRecordingUi();
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    bool clean;
+                    if (a != null)
+                    {
+                        a.Stop();
+                        clean = requested && a.StoppedCleanly && a.Error == null;
+                        if (!a.StoppedCleanly)
+                        {
+                            Toast("录制仍在收尾，完成前不会启动更新。");
+                            a.WaitForClose();
+                        }
+                    }
+                    else
+                    {
+                        if (requested && !p.HasExited)
+                            try { p.StandardInput.Write("q"); p.StandardInput.Flush(); } catch (IOException) { }
+                        bool exited = p.WaitForExit(8000);
+                        if (!exited)
+                        {
+                            try { p.Kill(); } catch (InvalidOperationException) { }
+                            p.WaitForExit();
+                        }
+                        clean = requested && exited && p.ExitCode == 0;
+                    }
+                    string message;
+                    CheckRecording(path, clean, out message);
+                    Toast(message);
+                }
+                catch (Exception ex) { Toast("录制收尾失败。" + ex.Message); }
+                finally
+                {
+                    if (p != null) p.Dispose();
+                    phase = RecordingPhase.Idle;
+                }
+            });
+        }
+
+        internal static int CheckRecording(string path, bool cleanExit, out string message)
+        {
+            return RecordingResult.Check(path, cleanExit, out message);
         }
 
         // Small self-closing label at the top centre of the screen.

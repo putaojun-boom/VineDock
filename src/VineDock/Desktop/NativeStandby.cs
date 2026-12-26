@@ -252,6 +252,20 @@ namespace VineDock
                 Text = text.Length > 63 ? text.Substring(0,63) : text };
             tray.DoubleClick += delegate { End(1); };
             tray.Visible = true;
+            // 1.0.17 A08: first time entering native standby, explain once how to get back or quit.
+            // The tray tooltip and context menu already carry the same information, so this is a hint, not a gate.
+            try
+            {
+                if (SetCfg.Get("standby-hint-shown") != "1")
+                {
+                    tray.ShowBalloonTip(6000, "VineDock 已进入原生待机",
+                        registered ? "双击托盘图标或按 " + chord + " 恢复 VineDock；右键托盘可完全退出。"
+                                   : "恢复快捷键不可用：双击托盘图标即可恢复 VineDock；右键托盘可完全退出。",
+                        ToolTipIcon.Info);
+                    SetCfg.Set("standby-hint-shown", "1", false);
+                }
+            }
+            catch { }
             using (var quit = new EventWaitHandle(false, EventResetMode.AutoReset, Brand.Slug+"QuitEvent"))
             using (var resume = new EventWaitHandle(false, EventResetMode.AutoReset, Resume))
             using (var settings = new EventWaitHandle(false, EventResetMode.AutoReset, Settings))

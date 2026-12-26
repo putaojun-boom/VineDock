@@ -1949,6 +1949,12 @@ namespace VineDock
         bool updateChecking, updateDownloading, updateChecked;
         string updateError, updateLatestVersion, updateReadyPath;
         OnlineUpdate.ReleaseInfo updateRelease;
+        // 1.0.17 B09: download progress shown in the update card; cancel keeps the current version usable and allows retry.
+        bool updateCancelRequested;
+        SetUpdateButton downloadButton;
+        Label downloadMessage;
+        long updateDone, updateTotal;
+        int updatePct = -1, updateProgressAt;
 
         [DllImport("user32.dll")] static extern bool ReleaseCapture();
         [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
@@ -3159,9 +3165,25 @@ namespace VineDock
             return ShortenText(s, 600);
         }
 
+        // 1.0.17 B08: 在线更新会退出并重装 VineDock，录制、手动游戏待机或专注进行中不启动更新。
+        static bool UpdateBusyBySession()
+        {
+            return ScreenCapture.Recording || GameMode.On || GameMode.FocusActive;
+        }
+
+        bool BlockUpdateIfBusy()
+        {
+            if (!UpdateBusyBySession()) return false;
+            string state = ScreenCapture.Recording ? "录屏" : (GameMode.FocusActive ? "专注模式" : "手动游戏模式（原生待机）");
+            string action = ScreenCapture.Recording ? "录屏" : (GameMode.FocusActive ? "专注" : "游戏模式");
+            MessageBox.Show(this, "当前正在" + state + "，更新会退出并重启 VineDock，可能打断当前状态。\r\n请先结束" + action + "，再检查更新。", Brand.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return true;
+        }
+
         void StartUpdateCheck()
         {
             if (updateChecking || updateDownloading) return;
+            if (BlockUpdateIfBusy()) return;
             updateChecking = true; updateChecked = false; updateError = null;
             updateLatestVersion = null; updateRelease = null; updateReadyPath = null;
             BuildPage("backup");
@@ -3189,24 +3211,55 @@ namespace VineDock
             });
         }
 
+        string DownloadStatus(int pct)
+        {
+            string suffix = pct >= 0 ? " / " + FormatBytes(updateTotal) + "（" + pct + "%）" : "（总大小未知）";
+            return "已下载 " + FormatBytes(updateDone) + suffix + "。下载完成后将校验并安装。";
+        }
+
         void StartUpdateDownloadOrInstall()
         {
             if (updateChecking || updateDownloading || updateRelease == null) return;
+            if (BlockUpdateIfBusy()) return;
             if (!string.IsNullOrEmpty(updateReadyPath) && File.Exists(updateReadyPath))
             {
                 InstallDownloadedUpdate();
                 return;
             }
+            updateCancelRequested = false;
             updateDownloading = true; updateError = null; updateReadyPath = null;
+            updateDone = 0; updateTotal = updateRelease.Size > 0 ? updateRelease.Size : 0; updatePct = -1;
             Program.Log("UPDATE download start v=" + updateRelease.Version);
             BuildPage("backup");
             OnlineUpdate.ReleaseInfo rel = updateRelease;
-            OnlineUpdate.DownloadAsync(rel, delegate(string path, string err)
+            OnlineUpdate.DownloadAsync(rel, delegate(long doneBytes, long totalBytes)
             {
                 OnUi(delegate
                 {
                     if (IsDisposed) return;
-                    updateDownloading = false;
+                    updateDone = doneBytes;
+                    if (totalBytes > 0) updateTotal = totalBytes;
+                    if (!updateDownloading || updateCancelRequested || current != "backup") return;
+                    int pct = updateTotal > 0 ? (int)Math.Min(100, doneBytes * 100 / updateTotal) : -1;
+                    if (pct >= 0 && pct == updatePct) return;
+                    int now = Environment.TickCount;
+                    if (unchecked((uint)(now - updateProgressAt)) < 200) return;
+                    updatePct = pct; updateProgressAt = now;
+                    if (downloadButton != null && !downloadButton.IsDisposed)
+                    {
+                        downloadButton.Text = "正在下载更新 · " + (pct >= 0 ? pct + "%" : FormatBytes(updateDone));
+                        downloadButton.Invalidate();
+                    }
+                    if (downloadMessage != null && !downloadMessage.IsDisposed)
+                        downloadMessage.Text = DownloadStatus(pct);
+                });
+            }, delegate(string path, string err)
+            {
+                OnUi(delegate
+                {
+                    if (IsDisposed) return;
+                    updateDownloading = false; updatePct = -1;
+                    if (updateCancelRequested) { path = null; err = OnlineUpdate.CanceledMessage; }
                     if (string.IsNullOrEmpty(err) && !string.IsNullOrEmpty(path))
                     {
                         updateReadyPath = path;
@@ -3214,15 +3267,30 @@ namespace VineDock
                         if (current == "backup") BuildPage("backup");
                         InstallDownloadedUpdate();
                     }
+                    else if (err == OnlineUpdate.CanceledMessage)
+                    {
+                        // Cancelled by the user: keep the current version untouched; the button retries the same release.
+                        updateError = null;
+                        Program.Log("UPDATE download cancelled v=" + rel.Version);
+                        if (current == "backup") BuildPage("backup");
+                        SetStatus("已取消下载，当前版本可继续使用；可再次检查更新重试。");
+                    }
                     else
                     {
                         updateError = string.IsNullOrEmpty(err) ? "下载失败。" : err;
                         Program.Log("UPDATE download failed: " + updateError);
                         if (current == "backup") BuildPage("backup");
-                        MessageBox.Show(this, "下载新版本失败：\n" + updateError + "\n\n请检查网络后重试。", Brand.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        MessageBox.Show(this, "下载新版本失败：\n" + updateError + "\n\n请检查网络后点击“检查更新”重试。", Brand.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     }
                 });
             });
+        }
+
+        static string FormatBytes(long n)
+        {
+            if (n < 1024) return n + " B";
+            if (n < 1024L * 1024L) return (n / 1024.0).ToString("0.0") + " KB";
+            return (n / (1024.0 * 1024.0)).ToString("0.0") + " MB";
         }
 
         // 1.0.6: single confirmation before the automatic download + silent install.
@@ -3244,6 +3312,7 @@ namespace VineDock
 
         void InstallDownloadedUpdate()
         {
+            if (BlockUpdateIfBusy()) return;
             if (string.IsNullOrEmpty(updateReadyPath) || !File.Exists(updateReadyPath))
             {
                 MessageBox.Show(this, "安装包不存在，请重新检查更新并下载。", Brand.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -3251,7 +3320,7 @@ namespace VineDock
             }
             Program.Log("UPDATE launching installer path=" + updateReadyPath);
             string err;
-            if (!OnlineUpdate.LaunchInstallerAndExit(updateReadyPath, out err))
+            if (!OnlineUpdate.LaunchInstallerAndExit(updateReadyPath, updateRelease, out err))
                 MessageBox.Show(this, err ?? "无法启动安装程序。", Brand.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
@@ -3275,6 +3344,8 @@ namespace VineDock
                         i => DesktopIcons.SetMode(DesktopIcons.Modes[i]), "无法保存桌面整理方式");
                 Link(c, DesktopIcons.RestoreLabel(), "恢复", () =>
                     DesktopIcons.Arrange("custom", msg => { if (!IsDisposed) SetStatus(msg); }));
+                Link(c, "撤销上次整理（整理后 2 分钟内、重启前可用）", "撤销", () =>
+                    DesktopIcons.UndoLastArrange(msg => { if (!IsDisposed) SetStatus(msg); }));
                     AddLayoutProtection(c);
                 {
                     Head("动画与性能");
@@ -3283,6 +3354,9 @@ namespace VineDock
             StyleChoice(card,"quality","动画帧率上限",2,"节能 · 30","均衡 · 60","高质量 · 120","跟随显示器");
                     Toggle(card,"使用电池时限制至 30 帧",SetCfg.GetBool("battery-saver",false),v=>{
                         SetCfg.SetBool("battery-saver",v); RefreshAppearance();
+                    });
+                    Toggle(card,"减少动态效果（减少弹簧动画）",SetCfg.GetBool("reduce-motion",false),v=>{
+                        SetCfg.SetBool("reduce-motion",v); Appearance.ReduceMotion=v; RefreshAppearance();
                     });
                     Head("游戏与专注模式");
                     card=NewCard();
@@ -3445,7 +3519,10 @@ namespace VineDock
                     {
                         string ver = typeof(SettingsForm).Assembly.GetName().Version.ToString(3);
                         bool busy = updateChecking || updateDownloading;
-                        string btnText = updateDownloading ? "正在下载并自动安装…" : updateChecking ? "正在检查更新…" : "检查更新 v" + ver;
+                        int dlPct = updateTotal > 0 ? (int)Math.Min(100, updateDone * 100 / updateTotal) : -1;
+                        string btnText = updateDownloading
+                            ? "正在下载更新 · " + (dlPct >= 0 ? dlPct + "%" : FormatBytes(updateDone))
+                            : updateChecking ? "正在检查更新…" : "检查更新 v" + ver;
                         var updateBtn = new SetUpdateButton { Text = btnText };
                         updateBtn.Enabled = !busy;
                         updateBtn.Click = delegate
@@ -3461,7 +3538,17 @@ namespace VineDock
                         };
                         Add(updateBtn);
 
-                        if (updateDownloading) Note("正在下载更新并自动安装（网络较慢时可能需要 1–3 分钟），完成后 VineDock 会自动退出；请保持设置窗口打开。");
+                        if (updateDownloading)
+                        {
+                            downloadButton = updateBtn;
+                            downloadMessage = Note(DownloadStatus(dlPct));
+                            Link(c, "取消下载（保留当前版本，可重试）", "取消", () => {
+                                updateCancelRequested = true;
+                                OnlineUpdate.RequestCancelDownload();
+                                if (downloadMessage != null && !downloadMessage.IsDisposed)
+                                    downloadMessage.Text = "正在取消下载…";
+                            });
+                        }
                         else if (updateChecking) Note("正在检查最新版本…");
                         else if (updateChecked && !string.IsNullOrEmpty(updateError)) Note("检查更新失败：" + updateError + "　请检查网络后重试。");
                         else if (updateRelease != null) Note("发现新版本 " + updateRelease.Version + "，点击上方按钮确认后会自动下载并静默安装。");
@@ -3494,6 +3581,10 @@ namespace VineDock
                     Toggle(c,"在线获取歌词（网易云 / LRCLIB）",SetCfg.GetBool("online-lyrics",true),v=>SetCfg.SetBool("online-lyrics",v));
                     Toggle(c,"在线获取网站图标",SetCfg.GetBool("online-site-icons",true),v=>SetCfg.SetBool("online-site-icons",v));
                     Toggle(c,"使用 Google favicon 兜底",SetCfg.GetBool("online-google-favicon",true),v=>SetCfg.SetBool("online-google-favicon",v));
+                    Link(c,"歌词缓存（内存与本地文件）","清除",()=>{
+                        bool cleared = Lyrics.ClearCache();
+                        SetStatus(cleared ? "歌词缓存已清除，切歌后按设置重新获取。" : "未能完整清除歌词缓存，请检查文件占用或权限。");
+                    });
                     Note("关闭后只使用本地缓存与默认图标；离线时程序坞、顶栏、搜索和窗口管理保持可用。");
                     Head("一键修复中心");
                     c=NewCard();
@@ -3623,7 +3714,7 @@ namespace VineDock
                     }
                     c = NewCard();
                     Toggle(c, "Show Dock", DockForm.ShowDockOn, v => DockForm.Instance.SetDockVisible(v));
-                    Toggle(c, "显示桌面按钮（Win + D）", SetCfg.GetBool(DockForm.DesktopTileKey, true), v => DockForm.Instance.SetDesktopTile(v));
+                    Toggle(c, "显示桌面按钮（收起窗口，再点尝试撤销；Win + D 为系统快捷键）", SetCfg.GetBool(DockForm.DesktopTileKey, true), v => DockForm.Instance.SetDesktopTile(v));
                     Toggle(c, "智能自动隐藏（贴边唤出）", DockForm.AutoHideDock, v => { if (DockForm.Instance != null) DockForm.Instance.SetAutoHide(v); });
                     {
                         int[] ad = { 300, 600, 900, 1200 };

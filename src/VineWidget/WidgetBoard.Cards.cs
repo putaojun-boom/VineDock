@@ -270,6 +270,24 @@ namespace VineWidget
         void DrawHeader(Graphics g, WidgetDef def, RectangleF r, ThemePalette theme)
         {
             bool showIcon = Config.ShowWidgetIcons;
+            if (def.Kind == WidgetKind.ShelfDocs || def.Kind == WidgetKind.ShelfWork)
+            {
+                // Same metrics for both shelves, independent of list density and file count.
+                var area = new RectangleF(r.X+21f,r.Y+14f,Math.Max(0f,r.Width-70f),30f);
+                if (theme.Id=="invisible")
+                    Ink.ShelfHeading(g,area,def.Name,def.Kind==WidgetKind.ShelfDocs,showIcon,null);
+                else
+                {
+                    if(showIcon) Glyph.DrawInTile(g,GlyphFor(def),
+                        new RectangleF(area.X,area.Y+5f,20f,20f),theme.Accent);
+                    float inset = showIcon ? 28f : 0f;
+                    var label = new RectangleF(area.X+inset,area.Y,Math.Max(1f,area.Width-inset),area.Height);
+                    var face = Ink.ShelfFace(true);
+                    Ink.Text(g,FitText(def.Name,face,label.Width),face,theme.Text,label,
+                        StringAlignment.Near,StringAlignment.Center);
+                }
+                return;
+            }
             if(theme.Id=="invisible"){
                 Ink.CardHeading(g,new RectangleF(r.X+24,r.Y+14,r.Width-86,30),
                     def.Name,def.Kind==WidgetKind.ShelfDocs,showIcon,null,def.Kind==WidgetKind.GithubHot);

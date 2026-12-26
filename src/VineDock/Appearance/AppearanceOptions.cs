@@ -23,6 +23,8 @@ namespace VineDock
             }
         }
         public static int Material, Strength, Roundness, Blur, Layout, Motion;
+        // 1.0.17 E08: when on, spring-driven motion snaps to its target instead of bouncing/transitioning.
+        public static volatile bool ReduceMotion;
         public static Color Custom = Color.Empty;
         public static int Read(string key,int fallback,int low,int high)
         {
@@ -44,6 +46,7 @@ namespace VineDock
             Blur = Read("blur-strength",100,50,180);
             Motion = Read("dock-motion",2,0,2);
             Layout = Read("quick-order",0,0,119);
+            ReduceMotion = SetCfg.GetBool("reduce-motion",false);
             saver=SetCfg.GetBool("battery-saver",false);
             requested = new int[]{30,60,120,0}[Read("quality",2,0,3)];
             int rgb = Read("theme-color",-1,-1,16777215);

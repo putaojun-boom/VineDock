@@ -73,6 +73,24 @@ namespace VineWidget
             }
             else if (down && actionDown && (resizing || pressedCard != null))
             {
+                // Esc abandons the drag/resize in progress: the card goes back to where it started
+                // and nothing is saved. The button is still held, so releasing it later does nothing.
+                bool cancelDrag = (GetAsyncKeyState(0x1B) & 0x8000) != 0;
+                if (cancelDrag && (resizing || dragging))
+                {
+                    if (resizing && resizeCard != null) resizeCard.Rect = resizeStartRect;
+                    if (dragging && dragCard != null) dragCard.Rect = pressRect;
+                    resizing = false;
+                    resizeCard = null;
+                    dragging = false;
+                    dragCard = null;
+                    pressedCard = null;
+                    actionDown = false;
+                    UpdateWindowRegion(false);
+                    Render();
+                }
+                else
+                {
                 int dx = cursor.X - pressPoint.X;
                 int dy = cursor.Y - pressPoint.Y;
                 if (resizing && resizeCard != null)
@@ -114,6 +132,7 @@ namespace VineWidget
                         dragCard.Rect = new RectangleF(x, y, w, h);
                         Render();
                     }
+                }
                 }
             }
             else if (!down && actionDown)

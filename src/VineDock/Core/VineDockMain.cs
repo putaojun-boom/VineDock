@@ -553,8 +553,21 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
                     // which is the 21k-page-fault stall in the log. Trimming stays where a heavy surface is
                     // genuinely gone (panel close, settings close).
                     {
+                        // 1.0.17 G02: only run the late compact when the user has been idle for 10 s and is
+                        // neither recording nor in game standby. If busy, retry up to 4 more times (15 s apart)
+                        // and otherwise skip it: never trade an interaction pause for a smaller working-set number.
+                        int trimTries = 0;
                         var st = new Timer { Interval = 20000 };
-                        st.Tick += (s2, e2) => { var t = (Timer)s2; t.Stop(); startupTrims.Remove(t); t.Dispose(); MemTrim.Now(true); };
+                        st.Tick += (s2, e2) =>
+                        {
+                            var t = (Timer)s2;
+                            bool idleOk = false;
+                            try { idleOk = !GameMode.On && !ScreenCapture.Recording && MemTrim.IdleMs() >= 10000; } catch { idleOk = false; }
+                            if (!idleOk && trimTries++ < 4) { t.Interval = 15000; return; }
+                            t.Stop(); startupTrims.Remove(t); t.Dispose();
+                            if (!idleOk) return;
+                            MemTrim.Now(true);
+                        };
                         st.Start(); startupTrims.Add(st);
                     }
                     AppDomain.CurrentDomain.UnhandledException += (s, e) => { if (!QuitRequested) Relaunch(); };
@@ -1899,6 +1912,7 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
         // and hide the taskbar again; a second pass 2 s later covers an Explorer that is still settling.
         void OnExplorerRestarted()
         {
+            DesktopCommand.ResetRestore();
             Program.Log("TaskbarCreated: Explorer restarted, refreshing desktop strips");
             DockReserve.Forget();TopBarReserve.Forget();dockReserved=false;
             ReassertAfterExplorer();

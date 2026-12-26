@@ -4,6 +4,8 @@
   const base = scene.querySelector('.dock-base'), divider = scene.querySelector('.dock-split');
   const tip = scene.querySelector('.dock-label'), reset = document.getElementById('resetDock');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const liveEl = document.getElementById('dockLive');
+  const live = text => { if (liveEl) liveEl.textContent = text; };
   const initial = [...scene.querySelectorAll('.sample-icon')].map(button => ({
     button, art: button.querySelector('img'), size:1, velocity:0, height:0, speed:0,
     pos:0, target:0
@@ -127,6 +129,23 @@
     },380);
   });
   function bounce(item){if(!reduced.matches){item.speed=322;item.height=0;schedule()}}
+  function activate(item){
+    bounce(item);
+    const tool=item.button.dataset.tool;
+    if(tool==='desktop') document.querySelector('[data-feature-link="desktop"]').click();
+    else if(tool==='sort'||tool==='music'||tool==='folder'){
+      const key=tool==='music'?'0':'3';
+      const button=document.querySelector('[data-feature="'+key+'"]');
+      button.click();
+      const area=document.getElementById(tool==='sort'?'layout-demo':button.getAttribute('aria-controls'));
+      area.scrollIntoView({block:'center'});
+      (tool==='sort'?document.getElementById('layoutShuffle'):button).focus({preventScroll:true});
+    }else if(tool==='game'){
+      const toggle=document.getElementById('standbyToggle');
+      toggle.scrollIntoView({block:'center'});
+      toggle.focus({preventScroll:true});
+    }else live('仅展示工具位置，网页不会截屏或录屏。');
+  }
   function finish(e,cancel){
     if(!press||press.id!==e.pointerId)return;
     clearTimeout(hold);
@@ -135,7 +154,7 @@
       drag.button.classList.remove('grab');drag.shifting=true;drag=null;
       order.forEach(b=>scene.insertBefore(b.button,tip));
       reset.hidden=order.every((item,i)=>item===initial[i]);
-    }else if(!cancel&&!press.moved)bounce(press.item);
+    }else if(!cancel&&!press.moved)activate(press.item);
     press=null;
     const [x,y]=point(e);
     if(cancel||x<300||x>1000||y<143||y>330)aim(null);
@@ -147,20 +166,41 @@
   scene.addEventListener('contextmenu',e=>{if(press||e.target.closest('button'))e.preventDefault()});
   for(const item of initial){
     const b=item.button;
-    b.addEventListener('focus',()=>{if(!press&&b.matches(':focus-visible')){interact();aim(centers[order.indexOf(item)])}});
+    b.addEventListener('focus',()=>{if(!press&&b.matches(':focus-visible')){interact();aim(centers[order.indexOf(item)]);live(b.getAttribute('aria-label')+'，第 '+(order.indexOf(item)+1)+' 个，共 7 个；方向键切换，Shift 加方向键排序，回车确认');}});
     b.addEventListener('blur',()=>{if(!press)aim(null)});
-    b.addEventListener('click',e=>{if(!e.detail){interact();aim(centers[order.indexOf(item)]);bounce(item)}});
+    b.addEventListener('click',e=>{if(!e.detail){interact();aim(centers[order.indexOf(item)]);activate(item)}});
     b.addEventListener('keydown',e=>{
-      if(e.key==='Escape')aim(null);
+      if(e.key==='Escape'){aim(null);live('');return;}
       if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
-        e.preventDefault();order[(order.indexOf(item)+(e.key==='ArrowRight'?1:6))%7].button.focus();
+        e.preventDefault();
+        const from=order.indexOf(item), next=(from+(e.key==='ArrowRight'?1:6))%7;
+        if(e.shiftKey){
+          order.splice(from,1);order.splice(next,0,item);
+          order.forEach(it=>{scene.insertBefore(it.button,tip);it.shifting=true});
+          reset.hidden=order.every((it,i)=>it===initial[i]);
+          item.button.focus({preventScroll:true});aim(centers[next]);
+          live(b.getAttribute('aria-label')+' 已移动到第 '+(next+1)+' 位');
+        }else order[next].button.focus();
+        return;
+      }
+      if(e.key==='Home'||e.key==='End'){
+        e.preventDefault();
+        order[e.key==='Home'?0:6].button.focus();
+        return;
+      }
+      if(e.key==='Enter'||e.key===' '){
+        e.preventDefault();
+        interact();aim(centers[order.indexOf(item)]);activate(item);
       }
     });
   }
   reset.onclick=()=>{
     order.splice(0,7,...initial);
     for(const b of order){scene.insertBefore(b.button,tip);b.shifting=true}
-    reset.hidden=true;aim(null);
+    reset.hidden=true;
+    if(reset.matches(':focus')||document.activeElement===document.body) initial[0].button.focus({preventScroll:true});
+    aim(null);
+    live('顺序已恢复为默认排列');
   };
   // One short demonstration on first view. No idle animation loop.
   const observer=new IntersectionObserver(entries=>{
