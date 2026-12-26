@@ -760,7 +760,7 @@ namespace VineDock
         }
     }
 
-    static class MediaFeed
+    static partial class MediaFeed
     {
         static object manager;
         static object session;
@@ -977,13 +977,15 @@ namespace VineDock
                 List<AppSession> active = ActiveAudio();
                 AudioActive = active.Count > 0 && active.Exists(a => a.Audible);
 
+                object explicitSession=RefreshChoices(native);
+                if(activeChoice=="cloudmusic" && native!=null)return native;
                 string pin = pinnedSource;
                 if (pin.Length > 0 && !PlayerAlive(pin)) { pinnedSource = ""; pin = ""; }
                 if (pin.Equals("cloudmusic", StringComparison.OrdinalIgnoreCase) && native != null) return native;
                 // NetEase's SMTC session often lacks a timeline (and its title can lag behind
                 // the client log during a switch). When the local playback log proves NetEase
                 // is the audible player, trust its real position/duration and controls.
-                if (pin.Length == 0 && native != null && native.Playing && !string.IsNullOrWhiteSpace(native.Title) &&
+                if (explicitSession==null && pin.Length == 0 && native != null && native.Playing && !string.IsNullOrWhiteSpace(native.Title) &&
                     (active.Count == 0 || HasAudio(active, "cloudmusic"))) return native;
 
                 // Pick a session that is really producing audio, not merely the last one to publish
@@ -991,7 +993,8 @@ namespace VineDock
                 session = null;
                 object pinnedSession = pin.Length > 0 && !pin.Equals("cloudmusic", StringComparison.OrdinalIgnoreCase)
                     ? SessionMatchingSource(pin) : null;
-                if (pinnedSession != null) session = pinnedSession;
+                if(explicitSession!=null)session=explicitSession;
+                else if (pinnedSession != null) session = pinnedSession;
                 else
                 {
                     if (pin.Length > 0) pinnedSource = "";
@@ -1033,13 +1036,14 @@ namespace VineDock
                 if (selected == null) return native ?? FromPlayerWindow(active);
                 object props = Rt.CallAsync(selected, "TryGetMediaPropertiesAsync");
                 string title = props == null ? null : (string)Rt.Get(props, "Title");
-                if (string.IsNullOrEmpty(title)) return native ?? FromPlayerWindow(active);
+                if (string.IsNullOrEmpty(title)) return explicitSession!=null?null:native ?? FromPlayerWindow(active);
 
                 string artist = (string)Rt.Get(props, "Artist") ?? "";
                 TrackKey(title, artist);
                 string key = title + "\n" + artist;
                 string src = "";
                 src = SourceOf(selected);
+                key=src+"\n"+key;
                 bool netease = IsNeteaseSource(src);
                 // NetEase's SMTC thumbnail is often its own logo (the same bitmap for every song).
                 // Search its public catalogue first so the card shows the real current cover.
@@ -1132,7 +1136,7 @@ namespace VineDock
                     Source = src
                 };
             }
-            catch { manager = null; session = null; return native ?? FromPlayerWindow(null); }
+            catch { manager = null; session = null; return activeChoice.Length>0?null:native ?? FromPlayerWindow(null); }
         }
 
         static List<AppSession> ActiveAudio()
@@ -1499,16 +1503,6 @@ namespace VineDock
         static readonly HashSet<string> windowArtBusy = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         static readonly object windowArtLock = new object();
 
-        static string CoverDir
-        {
-            get
-            {
-                string d = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VineDock", "covers-v3");
-                try { Directory.CreateDirectory(d); } catch { }
-                return d;
-            }
-        }
-
         static readonly Dictionary<string, double> songDurations = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
         static readonly HashSet<string> durationBusy = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         static readonly object durationLock = new object();
@@ -1721,75 +1715,76 @@ namespace VineDock
                 if (windowArt.TryGetValue(key, out hit)) return hit;
                 int failedAt;
                 if (windowArtFailed.TryGetValue(key, out failedAt) && unchecked(Environment.TickCount - failedAt) < 30000) return null;
-                string file = Path.Combine(CoverDir, CoverName(key));
-                if (File.Exists(file))
-                {
-                    try
-                    {
-                        using (FileStream fs = File.OpenRead(file))
-                        using (System.Drawing.Image img = System.Drawing.Image.FromStream(fs))
-                        {
-                            var bmp = new System.Drawing.Bitmap(img);
-                            windowArt[key] = bmp;
-                            return bmp;
-                        }
-                    }
-                    catch { }
-                }
-                if (!windowArtBusy.Add(key)) return null;
+                if(windowArtBusy.Count>=8 || !windowArtBusy.Add(key))return null;
             }
-            Task.Run(() => FetchWindowArt(key, title, artist, songId));
+            int epoch=MediaCache.Version;
+            Task.Run(async delegate{
+                await MediaCache.Workers.WaitAsync().ConfigureAwait(false);
+                try{
+                    if(epoch!=MediaCache.Version)return;
+                    var bytes=MediaCache.Read(key,".jpg");
+                    if(bytes!=null)try{StoreCover(epoch,key,bytes,false);return;}catch{}
+                    FetchWindowArt(key,title,artist,songId,epoch);
+                }finally{MediaCache.Workers.Release();}
+            });
             return null;
         }
 
-        static string CoverName(string key)
+        internal static void RetryCover(string title,string artist,long songId)
         {
-            byte[] bytes = Encoding.UTF8.GetBytes(key);
-            string b64 = Convert.ToBase64String(bytes).Replace('/', '_').Replace('+', '-').TrimEnd('=');
-            return (b64.Length > 120 ? b64.Substring(0, 120) : b64) + ".jpg";
+            lock(windowArtLock){
+                windowArtFailed.Remove(title+"\t"+artist);
+                windowArtFailed.Remove("netease:"+songId);
+            }
+            WindowArt(title,artist,songId);
+        }
+        internal static void ClearCovers()
+        {
+            lock(windowArtLock){windowArt.Clear();windowArtFailed.Clear();windowArtBusy.Clear();artKey=null;art=null;}
+        }
+        static void StoreCover(int epoch,string key,byte[] bytes,bool save)
+        {
+            using(var ms=new MemoryStream(bytes))
+            using(var img=System.Drawing.Image.FromStream(ms)){
+                if((long)img.Width*img.Height>16000000)throw new InvalidDataException();
+                double scale=Math.Min(1,600d/Math.Max(img.Width,img.Height));
+                var bmp=new System.Drawing.Bitmap(img,Math.Max(1,(int)(img.Width*scale)),Math.Max(1,(int)(img.Height*scale)));
+                lock(windowArtLock){
+                    if(epoch!=MediaCache.Version){bmp.Dispose();return;}
+                    // Displayed cards may still reference a replaced image.
+                    if(windowArt.Count>=60)windowArt.Remove(windowArt.Keys.First());
+                    windowArt[key]=bmp;
+                    windowArtBusy.Remove(key);
+                }
+                if(save)MediaCache.Write(epoch,key,".jpg",bytes);
+            }
         }
 
         static string HttpText(string url)
         {
-            for (int direct = 0; direct < 2; direct++)
-            {
-                try
-                {
-                    using (var wc = new WebClient())
-                    {
-                        wc.Headers[HttpRequestHeader.UserAgent] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36";
-                        wc.Headers[HttpRequestHeader.Referer] = "https://music.163.com/";
-                        wc.Headers[HttpRequestHeader.Accept] = "application/json, text/plain, */*";
-                        wc.Encoding = Encoding.UTF8;
-                        if (direct == 1) wc.Proxy = null;
-                        return wc.DownloadString(url);
-                    }
-                }
-                catch (Exception ex) { Program.Log("ART http " + url + " " + ex.Message); }
-            }
-            return null;
+            var bytes=HttpBytes(url,1048576);
+            return bytes==null?null:Encoding.UTF8.GetString(bytes);
         }
-
-        static byte[] HttpBytes(string url)
+        static byte[] HttpBytes(string url,int limit=4194304)
         {
-            for (int direct = 0; direct < 2; direct++)
-            {
-                try
-                {
-                    using (var wc = new WebClient())
-                    {
-                        wc.Headers[HttpRequestHeader.UserAgent] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36";
-                        wc.Headers[HttpRequestHeader.Referer] = "https://music.163.com/";
-                        if (direct == 1) wc.Proxy = null;
-                        return wc.DownloadData(url);
-                    }
+            if(!SetCfg.GetBool("online-covers",SetCfg.GetBool("online-lyrics",true)))return null;
+            try{
+                if(url.StartsWith("http://",StringComparison.OrdinalIgnoreCase))url="https://"+url.Substring(7);
+                if(!url.StartsWith("https://",StringComparison.OrdinalIgnoreCase))return null;
+                var req=(HttpWebRequest)WebRequest.Create(url);
+                req.UserAgent="VineDock/"+OnlineUpdate.CurrentVersion();
+                req.Referer="https://music.163.com/";
+                req.Timeout=req.ReadWriteTimeout=6000;
+                req.AutomaticDecompression=DecompressionMethods.GZip|DecompressionMethods.Deflate;
+                using(var res=req.GetResponse())
+                using(var input=res.GetResponseStream())
+                using(var output=new MemoryStream()){
+                    OnlineUpdate.CopyBounded(input,output,limit,null);
+                    return output.ToArray();
                 }
-                catch (Exception ex) { Program.Log("ART http " + url + " " + ex.Message); }
-            }
-            return null;
+            }catch(Exception ex){Program.Log("Cover request: "+ex.GetType().Name);return null;}
         }
 
-        // iTunes Search is a public cover fallback for songs NetEase's search index misses.
         static string CoverNorm(string s)
         {
             if (string.IsNullOrEmpty(s)) return "";
@@ -1832,7 +1827,7 @@ namespace VineDock
             return null;
         }
 
-        static void FetchWindowArt(string key, string title, string artist, long songId)
+        static void FetchWindowArt(string key, string title, string artist, long songId,int epoch)
         {
             try
             {
@@ -1995,23 +1990,14 @@ namespace VineDock
                     url = cover + (cover.Contains("?") ? "&" : "?") + "param=300y300";
                 byte[] bytes = HttpBytes(url);
                 if (bytes == null || bytes.Length == 0) throw new Exception("cover download failed");
-                using (var ms = new MemoryStream(bytes))
-                using (System.Drawing.Image img = System.Drawing.Image.FromStream(ms))
-                {
-                    var bmp = new System.Drawing.Bitmap(img);
-                    lock (windowArtLock)
-                    {
-                        windowArt[key] = bmp;
-                        windowArtBusy.Remove(key);
-                    }
-                    try { File.WriteAllBytes(Path.Combine(CoverDir, CoverName(key)), bytes); } catch { }
-                }
-                if (songId==0) Program.Log("ART window " + title + " <- " + best);
+                StoreCover(epoch,key,bytes,true);
             }
             catch (Exception ex)
             {
                 lock (windowArtLock)
                 {
+                    if(epoch!=MediaCache.Version)return;
+                    if(windowArtFailed.Count>=128)windowArtFailed.Remove(windowArtFailed.Keys.First());
                     windowArtBusy.Remove(key);
                     windowArtFailed[key] = Environment.TickCount;
                 }
@@ -2074,7 +2060,7 @@ namespace VineDock
         static int playbackSerial;
         public static void SetIslandPlayback(MediaInfo card, bool play)
         {
-            if (card == null) return;
+            if (!AllowsCard(card)) return;
             PinPlayer(card);
             if (card.Session == null)
             {
@@ -2092,7 +2078,7 @@ namespace VineDock
             {
                 lock (playbackLock)
                 {
-                    if (serial != playbackSerial) return;
+                    if (serial != playbackSerial || !AllowsCard(card)) return;
                     try
                     {
                         object s = card.Session;
@@ -2118,6 +2104,11 @@ namespace VineDock
 
         public static void TogglePlayPause(string source, bool shownPlaying)
         {
+            if(activeChoice.Length>0){
+                var current=Feed.Media;
+                if(AllowsCard(current) && (source==null || current.Source==source))SetIslandPlayback(current,!shownPlaying);
+                return;
+            }
             bool target = !shownPlaying;
             // The button follows whatever source is on the card. Resolve that exact session; using the
             // system-wide "current" session is what made the island pause a background song instead.
@@ -2215,7 +2206,7 @@ namespace VineDock
             Task.Run(delegate {
                 bool ok = false;
                 try {
-                    if(card==null) return;
+                    if(!AllowsCard(card)) return;
                     if(card.CloudPid!=0) { ok=CloudPlayback.Command(card,next?"next":"prev"); return; }
                     MusicAction action=next?MusicAction.Next:MusicAction.Previous;
                     if(!card.Supports(action)) return;
@@ -2325,7 +2316,7 @@ namespace VineDock
         // Keep the command bound to the session displayed when the gesture began.
         public static void Seek(MediaInfo card, double seconds, Action<double?> finished)
         {
-            if (card == null || !card.CanSeek || card.Session == null || !(card.Duration > 0) ||
+            if (!AllowsCard(card) || !card.CanSeek || card.Session == null || !(card.Duration > 0) ||
                 IsDouyinSource(card.Source) || double.IsNaN(seconds) || double.IsInfinity(seconds))
             {
                 if (finished != null) finished(null);
@@ -2371,6 +2362,10 @@ namespace VineDock
 
         static void FireForCard(string method)
         {
+            if(activeChoice.Length>0){
+                if(AllowsCard(Feed.Media))SkipIsland(Feed.Media,method=="TrySkipNextAsync");
+                return;
+            }
             string src = Feed.Media == null ? null : Feed.Media.Source;
             object s = IsDouyinSource(src) ? null : (SessionMatchingSource(src) ?? session);
             if (s != null) { Task.Run(() => { try { Rt.Call(s, method); } catch { } }); return; }

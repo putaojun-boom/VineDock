@@ -533,6 +533,7 @@ namespace VineDock
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
+            Microsoft.Win32.SystemEvents.SessionSwitch+=SessionChanged;
             ZOrder.TagIsland(Handle,true);
             Reposition();
             Redraw();
@@ -542,6 +543,7 @@ namespace VineDock
         protected override void OnHandleDestroyed(EventArgs e)
         {
             if(IsHandleCreated)ZOrder.TagIsland(Handle,false);
+            Microsoft.Win32.SystemEvents.SessionSwitch-=SessionChanged;
             base.OnHandleDestroyed(e);
         }
         protected override void OnVisibleChanged(EventArgs e)
@@ -554,6 +556,18 @@ namespace VineDock
         // times a second just to return, and its low-level hook woke the same thread on every keystroke; the
         // Caps notice also has no business landing on top of a game. All three stop here and come back together
         // with the rest of the shell.
+        bool sessionLocked;
+        void SessionChanged(object sender,Microsoft.Win32.SessionSwitchEventArgs e)
+        {
+            if(e.Reason!=Microsoft.Win32.SessionSwitchReason.SessionLock && e.Reason!=Microsoft.Win32.SessionSwitchReason.SessionUnlock)return;
+            try{BeginInvoke((Action)delegate {
+                if(IsDisposed || timer==null)return;
+                sessionLocked=e.Reason==Microsoft.Win32.SessionSwitchReason.SessionLock;
+                if(sessionLocked){timer.Stop();Hide();}
+                else if(!GamePaused && !FullscreenHidden){timer.Interval=15;timer.Start();}
+            });}catch(InvalidOperationException){}
+        }
+
         internal volatile bool GamePaused;
         internal volatile bool FullscreenHidden;
         internal void SetFullscreenHidden(bool hidden)
@@ -568,7 +582,7 @@ namespace VineDock
                 if (timer != null && timer.Enabled) timer.Stop();
                 if (Visible) Hide();
             }
-            else if (wasHidden && !GamePaused && timer != null && !timer.Enabled)
+            else if (wasHidden && !sessionLocked && !GamePaused && timer != null && !timer.Enabled)
             {
                 timer.Interval = 15;
                 timer.Start();
@@ -603,7 +617,7 @@ namespace VineDock
             capsState=(Win32.GetAsyncKeyState(VK_CAPITAL)&1)!=0;
             lastStatusTick=lastDeviceTick=lastMediaTick=null;
             timer.Interval=15;
-            if (!FullscreenHidden && !timer.Enabled) timer.Start();
+            if (!sessionLocked && !FullscreenHidden && !timer.Enabled) timer.Start();
             if (capsHook != IntPtr.Zero) return;
             try
             {
@@ -943,6 +957,7 @@ namespace VineDock
         // Submit their final state once, keeping direct mouse feedback synchronous.
         void Step()
         {
+            if(sessionLocked){timer.Stop();return;}
             if(batchingPaint)return;
             try {
                 batchingPaint=true;
@@ -1013,6 +1028,7 @@ namespace VineDock
                 {
                     lastPollAt = pollNow;
                     MediaInfo prior = media;
+                    int choiceAtStart=choiceVersion;
                     bool full = prior == null || pollNow >= nextFullPoll;
                     if (full) nextFullPoll = pollNow.AddMilliseconds(1200);
                     polling = true;
@@ -1026,7 +1042,11 @@ namespace VineDock
                                 BeginInvoke((Action)delegate
                                 {
                                     polling = false;
-                                    if (GamePaused || IsDisposed) return;
+                                    if (GamePaused || IsDisposed || choiceAtStart!=choiceVersion) return;
+                                    bool fallback=MediaFeed.Preferred!="" && MediaFeed.ActiveChoice=="";
+                                    if(fallback && !wasFallback)NotifyState("♪","固定播放器离线","暂时自动选择，重连后恢复");
+                                    wasFallback=fallback;
+                                    if(m!=null && !MediaFeed.AllowsCard(m))return;
                                     if (m == null)
                                     {
                                         if (media != null && ++emptyReads >= 2)
@@ -1213,7 +1233,7 @@ namespace VineDock
             if(e.Button==MouseButtons.Right){
                 if(volumeOpen){volumeOpen=false;volumeDrag=false;Capture=false;Redraw();return;}
                 if(seeking)CancelSeek();
-                ShowTool(toolPage!=0?0:reminderDue?3:1);return;
+                if(toolPage!=0)ShowTool(0);else ShowPlayerMenu(e.Location);return;
             }
             if (e.Button != MouseButtons.Left) return;
             string id=HitAt(e.Location);

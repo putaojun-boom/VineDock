@@ -71,15 +71,26 @@ namespace VineDock
             }
         }
 
+        internal static void Retry(string title,string artist,long songId)
+        {
+            string key=Key(title,artist,songId);
+            lock(gate){
+                failedAt.Remove(key);
+                List<Line> lines;
+                if(cache.TryGetValue(key,out lines) && lines.Count==0)cache.Remove(key);
+            }
+            Request(title,artist,songId);
+        }
+
         public static void Request(string title, string artist, long songId)
         {
             if (string.IsNullOrWhiteSpace(title)) return;
-            if (!SetCfg.GetBool("online-lyrics", true)) return;
+            int epoch=MediaCache.Version;
             int requestGeneration;
             string key = Key(title, artist, songId);
             lock (gate)
             {
-                if (cache.ContainsKey(key) || pending.Contains(key)) return;
+                if (cache.ContainsKey(key) || pending.Contains(key) || pending.Count>=8) return;
                 int failed;
                 if (failedAt.TryGetValue(key, out failed) && unchecked(Environment.TickCount - failed) < 120000) return;
                 failedAt.Remove(key);
@@ -87,20 +98,29 @@ namespace VineDock
                 pending.Add(key);
             }
 
-            Task.Factory.StartNew(delegate
+            Task.Run(async delegate
             {
+                await MediaCache.Workers.WaitAsync().ConfigureAwait(false);
                 List<Line> lines = null;
                 try
                 {
-                    if (songId > 0)
-                    {
-                        try { lines = ById(songId, new JavaScriptSerializer()); }
-                        catch { lines = null; }
+                    if(epoch!=MediaCache.Version)return;
+                    var ser=new JavaScriptSerializer();
+                    var bytes=MediaCache.Read(key,".json");
+                    if(bytes!=null)try{
+                        lines=ser.Deserialize<List<Line>>(Encoding.UTF8.GetString(bytes));
+                        if(lines==null || lines.Count==0 || lines.Any(l=>l==null || l.Text==null || double.IsNaN(l.At)))lines=null;
+                    }catch{lines=null;}
+                    if(lines==null && SetCfg.GetBool("online-lyrics",true)){
+                        lines=songId>0?ById(songId,ser):Fetch(title,artist);
+                        if(lines!=null && lines.Count>0)try{
+                            MediaCache.Write(epoch,key,".json",Encoding.UTF8.GetBytes(ser.Serialize(lines)));
+                        }catch{}
                     }
-                    if (songId == 0) lines = Fetch(title, artist);
                     Program.Log("LYRICS lines=" + (lines == null ? "null" : lines.Count.ToString()));
                 }
                 catch (Exception ex) { lines = null; Program.Log("LYRICS failed " + ex.GetType().Name); }
+                finally {MediaCache.Workers.Release();}
                 lock (gate)
                 {
                     if (requestGeneration != generation) return;
@@ -278,6 +298,7 @@ namespace VineDock
         {
             try
             {
+                if(!SetCfg.GetBool("online-lyrics",true))return null;
                 var req = (HttpWebRequest)WebRequest.Create(url);
                 req.Timeout = req.ReadWriteTimeout = 4000;
                 req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;

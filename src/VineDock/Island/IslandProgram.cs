@@ -40,6 +40,7 @@ namespace VineDock
                 using (var quit = new EventWaitHandle(false, EventResetMode.AutoReset, "VineDockIslandQuit"))
                 using (var visual = new EventWaitHandle(false, EventResetMode.AutoReset, GameMode.ImmersiveChannel+".changed"))
                 using (var game = new EventWaitHandle(false, EventResetMode.AutoReset, GameMode.Channel+".changed"))
+                using (var mediaCache = new EventWaitHandle(false, EventResetMode.AutoReset, MediaCache.Signal))
                 using (var clear = new EventWaitHandle(false, EventResetMode.AutoReset, Lyrics.ClearSignal))
                 using (var reload = new EventWaitHandle(false, EventResetMode.AutoReset, "VineDockIslandReload"))
                 {
@@ -52,7 +53,7 @@ namespace VineDock
                     island.BeginInvoke(syncGame);
                     var listener = new Thread(delegate()
                     {
-                        var handles=new WaitHandle[]{quit,reload,game,visual,clear};
+                        var handles=new WaitHandle[]{quit,reload,game,visual,clear,mediaCache};
                         while (true)
                         {
                             try
@@ -62,6 +63,7 @@ namespace VineDock
                                     if(island.GamePaused!=GameMode.ReadRelay(GameMode.Channel) || island.FullscreenHidden!=GameMode.ReadRelay(GameMode.ImmersiveChannel))island.BeginInvoke(syncGame);
                                     continue;
                                 }
+                                if(index==5){MediaCache.Clear(false);continue;}
                                 if(index==4){island.BeginInvoke((Action)island.ClearLyricDisplay);continue;}
                                 if(index==2 || index==3){island.BeginInvoke(syncGame);continue;}
                                 if (index == 0)

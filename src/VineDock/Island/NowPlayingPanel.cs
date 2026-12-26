@@ -92,8 +92,7 @@ namespace VineDock
             tick = new Timer { Interval = 33 };
             tick.Tick += (o, e) => Heartbeat();
             tick.Start();
-            PollMedia(true);
-            PollSlow();
+            Shown+=delegate{PollMedia(true);PollSlow();};
         }
 
         int V(float px) { return (int)Math.Round(px * s); }
@@ -134,18 +133,28 @@ namespace VineDock
             catch { }
         }
 
-        void PollMedia(bool force)
+        bool mediaBusy,deviceBusy;
+        async void PollMedia(bool force)
         {
             if (lyricGeneration != Lyrics.Generation)
             {
                 lyricGeneration = Lyrics.Generation;
                 lyrics = null; lyricRepaint = 1; Invalidate();
             }
-            MediaInfo m = null;
-            try { m = MediaFeed.Poll(); } catch { }
+            if(mediaBusy || !IsHandleCreated || closing)return;
+            mediaBusy=true;
+            MediaInfo m=null;
+            Lyrics.Track cached=null;
+            try {
+                await System.Threading.Tasks.Task.Run(delegate {
+                    m=MediaFeed.Poll();
+                    if(m!=null)cached=Lyrics.Peek(m.Title,m.Artist);
+                });
+            } catch {return;}finally{mediaBusy=false;}
+            if(IsDisposed || closing || !IsHandleCreated || !MediaFeed.AllowsCard(m))return;
             if (m != null)
             {
-                string key = (m.Title ?? "") + "\u0001" + (m.Artist ?? "");
+                string key = (m.Source??"")+"\u0001"+LyricsService.Key(m.Title,m.Artist,m.SongId);
                 if (force || key != shownKey || m.Playing != posPlaying || Math.Abs(m.Position - posAt) > 1.2)
                 {
                     media = m;
@@ -158,7 +167,7 @@ namespace VineDock
                         witnessedStart = !firstPoll;
                         fallbackPos = 0;
                         lastHeartTick = Environment.TickCount;
-                        lyrics = Lyrics.Peek(m.Title, m.Artist);
+                        lyrics = cached;
                         int requestGeneration = lyricGeneration;
                         if (lyrics == null) Lyrics.Fetch(m.Title, m.Artist, () => { try { BeginInvoke(new Action(() => { if (requestGeneration != Lyrics.Generation || shownKey != key) return; if (media != null) lyrics = Lyrics.Peek(media.Title, media.Artist); lyricRepaint = 1; Invalidate(); })); } catch { } });
                     }
@@ -169,10 +178,21 @@ namespace VineDock
             }
         }
 
-        void PollSlow()
+        async void PollSlow()
         {
-            try { double v = Audio.Volume; if (v >= 0) volume = v; } catch { }
-            try { string d; DeviceFeed.AudioOutputs(out d); device = d ?? ""; } catch { }
+            if(deviceBusy || !IsHandleCreated || closing)return;
+            deviceBusy=true;
+            double v=-1;
+            string d=null;
+            try{
+                await System.Threading.Tasks.Task.Run(delegate {
+                    try{v=Audio.Volume;}catch{}
+                    try{DeviceFeed.AudioOutputs(out d);}catch{}
+                });
+            }finally{deviceBusy=false;}
+            if(IsDisposed || closing)return;
+            if(v>=0 && !draggingVol)volume=v;
+            device=d??"";
             Invalidate();
         }
 
@@ -317,7 +337,7 @@ namespace VineDock
             TextRenderer.DrawText(g, text, f, rc, c, fl);
         }
 
-        static string AppName(string src)
+        internal static string AppName(string src)
         {
             string s = (src ?? "").ToLowerInvariant();
             if (s.Contains("cloudmusic") || s.Contains("netease") || s.Contains("网易云")) return "网易云音乐";

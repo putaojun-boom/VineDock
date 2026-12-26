@@ -248,6 +248,7 @@ namespace VineDock
 
         static string GetText(string url)
         {
+            if(!SetCfg.GetBool("online-lyrics",true))return null;
             HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
             req.Timeout = RequestTimeoutMs;
             req.ReadWriteTimeout = RequestTimeoutMs;
