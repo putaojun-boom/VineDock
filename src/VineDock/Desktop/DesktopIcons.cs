@@ -51,7 +51,7 @@ namespace VineDock
 
         // 1.0.17 C04: positions captured right before the last successful arrange, kept in memory only.
         // Undo is offered for a short window after the operation; after a restart it is explicitly unavailable.
-        static string[] undoArrangeNames;
+        static string[] undoArrangeNames,undoArrangeIds;
         static Point[] undoArrangePositions;
         static long undoArrangeAtTicks;
         public static readonly TimeSpan ArrangeUndoWindow = TimeSpan.FromSeconds(120);
@@ -64,16 +64,17 @@ namespace VineDock
                 return age >= 0 && age <= ArrangeUndoWindow.Ticks;
             }
         }
-        static void RememberArrangeUndo(string[] names, Point[] positions)
+        static void RememberArrangeUndo(string[] names, Point[] positions,string[] ids)
         {
             if (names == null || positions == null || names.Length != positions.Length) return;
             undoArrangePositions = (Point[])positions.Clone();
             undoArrangeNames = (string[])names.Clone();
+            undoArrangeIds=ids;
             System.Threading.Interlocked.Exchange(ref undoArrangeAtTicks, DateTime.UtcNow.Ticks);
         }
         static void ClearArrangeUndo()
         {
-            undoArrangeNames = null;
+            undoArrangeNames = undoArrangeIds = null;
             undoArrangePositions = null;
             System.Threading.Interlocked.Exchange(ref undoArrangeAtTicks, 0);
         }
@@ -314,16 +315,9 @@ namespace VineDock
                     ReadCustomInputs(l, count, out current, out names);
                     ValidateSnapshotNames(names);
                     if (names0.Length != count) throw new LayoutError("图标数量已变化，无法撤销上次整理");
-                    var map = new Dictionary<string, Point>(StringComparer.Ordinal);
-                    for (int i = 0; i < names0.Length; i++) map[names0[i]] = positions0[i];
-                    var targets = new Point[count];
-                    for (int k = 0; k < count; k++)
-                    {
-                        Point p;
-                        if (!map.TryGetValue(names[k], out p)) throw new LayoutError("桌面图标已发生变化（新增或改名），无法撤销上次整理");
-                        targets[k] = p;
-                    }
-                    int applied = ApplyAndVerify(l, names, current, targets, true, true);
+                    string[] ids=undoArrangeIds==null?null:DesktopPositioner.Identities(current);
+                    var targets=Reorder(undoArrangeIds??names0,positions0,ids??names);
+                    int applied = ApplyAndVerify(l, names, current, targets, true, true,ids);
                     ClearArrangeUndo();
                     LastArrangeInfo += " undo=1";
                     try { VineWidget.Config.Log("UndoLastArrange " + LastArrangeInfo); } catch { }
@@ -575,6 +569,24 @@ namespace VineDock
             return ApplyAndVerify(l,labels,prior,written,false);
         }
 
+        internal static Point[] Reorder(string[] before,Point[] positions,string[] after)
+        {
+            var map=new Dictionary<string,Point>(StringComparer.Ordinal);
+            for(int i=0;i<before.Length;i++){
+                if(string.IsNullOrEmpty(before[i]) || map.ContainsKey(before[i]))
+                    throw new LayoutError("存在无法区分的同名图标，未移动");
+                map.Add(before[i],positions[i]);
+            }
+            var result=new Point[after.Length];
+            for(int j=0;j<after.Length;j++){
+                if(string.IsNullOrEmpty(after[j]) || !map.TryGetValue(after[j],out result[j]))
+                    throw new LayoutError("桌面项目已变化，未移动图标");
+                map.Remove(after[j]);
+            }
+            if(map.Count>0)throw new LayoutError("图标数量已变化，未移动图标");
+            return result;
+        }
+
         static int ApplyAndVerify(IntPtr l,string[] names,Point[] current,Point[] targets,bool custom,bool undo = false,string[] keys=null)
         {
             int count=names.Length;
@@ -582,7 +594,10 @@ namespace VineDock
                 throw new LayoutError("桌面发生变化，请重试");
             if(new HashSet<Point>(targets).Count!=count)
                 throw new LayoutError("目标位置有重叠，请检查桌面分辨率");
-            bool verifyIds=keys!=null && Array.TrueForAll(keys,k=>!string.IsNullOrEmpty(k));
+            if(keys==null && new HashSet<string>(names).Count!=count)keys=DesktopPositioner.Identities(current);
+            bool verifyIds=keys!=null && Array.TrueForAll(keys,k=>!string.IsNullOrEmpty(k)) && new HashSet<string>(keys).Count==count;
+            if(!verifyIds && new HashSet<string>(names).Count!=count)
+                throw new LayoutError("无法确认同名图标身份，未移动");
             bool moved = !SameLayout(names,targets,names,current) || (verifyIds && !SameLayout(keys,targets,keys,current));
             if(moved){
                 try
@@ -593,7 +608,7 @@ namespace VineDock
                 }
                 catch
                 {
-                    bool restored=TryRestoreDesktop(l,names,current,count);
+                    bool restored=TryRestoreDesktop(l,names,current,count,verifyIds?keys:null);
                     LastArrangeInfo+=restored?" rolledBack=before":" rollbackFailed";
                     throw new LayoutError(restored?"整理失败，已恢复原摆放":"整理失败，部分图标位置可能未还原，请手动检查");
                 }
@@ -608,11 +623,11 @@ namespace VineDock
                 if(verifyIds && !SameLayout(keys,targets,DesktopPositioner.Identities(actual),actual))continue;
                 LastArrangeInfo+=" verified="+count;
                 try { VineWidget.Config.Log("ArrangeNow "+LastArrangeInfo); } catch { }
-                if(moved && !undo) RememberArrangeUndo(names,current);
+                if(moved && !undo) RememberArrangeUndo(names,current,verifyIds?keys:null);
                 if(moved && !custom) SaveLastLayout(targets);
                 return count;
             }
-            bool rolledBack=TryRestoreDesktop(l,names,current,count);
+            bool rolledBack=TryRestoreDesktop(l,names,current,count,verifyIds?keys:null);
             LastArrangeInfo+=rolledBack?" rolledBack=before":" rollbackFailed";
             throw new LayoutError(custom
                 ? (rolledBack?"位置未完全恢复，已还原整理前摆放。已保存的布局仍保留":"位置未完全恢复，且未能自动还原，请检查网格对齐。已保存的布局仍保留")
@@ -622,23 +637,23 @@ namespace VineDock
         // Best-effort inverse using the positions Explorer actually reports now.
         // A half-applied arrange is mapped from its real coordinates back to the
         // snapshot captured before the operation started.
-        static bool TryRestoreDesktop(IntPtr l,string[] names,Point[] original,int count)
+        static bool TryRestoreDesktop(IntPtr l,string[] names,Point[] original,int count,string[] ids)
         {
             try
             {
                 if(ListView()!=l || (int)SendMessage(l,LVM_GETITEMCOUNT,IntPtr.Zero,IntPtr.Zero)!=count)return false;
                 Point[] actual;string[] actualNames;
                 ReadCustomInputs(l,count,out actual,out actualNames);
-                if(SameLayout(names,original,actualNames,actual))return true;
-                if(actualNames.Length!=names.Length)return false;
-                for(int i=0;i<names.Length;i++)if(!string.Equals(actualNames[i],names[i],StringComparison.Ordinal))return false;
-                DesktopPositioner.Position(actual,original);
+                var keys=ids??names;
+                var now=ids==null?actualNames:DesktopPositioner.Identities(actual);
+                if(SameLayout(keys,original,now,actual))return true;
+                DesktopPositioner.Position(actual,Reorder(keys,original,now));
                 InvalidateRect(l,IntPtr.Zero,true);
                 UpdateWindow(l);
                 Thread.Sleep(140);
                 Point[] check;string[] checkNames;
                 ReadCustomInputs(l,count,out check,out checkNames);
-                return SameLayout(names,original,checkNames,check);
+                return SameLayout(keys,original,ids==null?checkNames:DesktopPositioner.Identities(check),check);
             }
             catch(Exception ex)
             {
