@@ -15,7 +15,7 @@
   </p>
 </div>
 
-<img src="docs/assets/cover-1010.jpg" alt="VineDock 界面预览" width="100%">
+<img src="docs/assets/cover-1011.jpg" alt="VineDock 界面预览" width="100%">
 
 > **找不到安装包？** 点击上面的 **下载安装包（v1.0.11）** 即可直接下载 `VineDockSetup-1.0.11.exe`。也可以打开 [Releases](https://github.com/putaojun-boom/VineDock/releases) → 选择最新版本 → 在 **Assets** 中下载。安装包、卸载器、源码包和 SHA-256 校验清单都在那里。
 
