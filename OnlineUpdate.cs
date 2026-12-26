@@ -1,7 +1,5 @@
-// 1.0.8: built-in default GitHub Releases source (putaojun-boom/VineDock), standalone one-click update button.
-// Source URL is stored in dock.txt as "@update-url = <url>". Two response formats are accepted:
-//   1) GitHub Releases API: https://api.github.com/repos/OWNER/REPO/releases/latest
-//   2) Generic update.json: {"version":"1.0.4","notes":"...","url":"https://.../VineDockSetup-1.0.4.exe","sha256":"..."}
+// Built-in fixed GitHub Releases source (putaojun-boom/VineDock), standalone one-click update button.
+// The source is always DefaultSourceUrl; no user-configurable update source is read or stored.
 // Network work runs on the thread pool with explicit timeouts; nothing polls in the background.
 
 using System;
@@ -21,7 +19,6 @@ namespace VineDock
 {
     static class OnlineUpdate
     {
-        public const string ConfigKey = "update-url";
         public const string DefaultSourceUrl = "https://api.github.com/repos/putaojun-boom/VineDock/releases/latest";
         public const int CheckTimeoutMs = 12000;
         public const int DownloadTimeoutMs = 120000;
@@ -48,30 +45,6 @@ namespace VineDock
         {
             Version v = typeof(OnlineUpdate).Assembly.GetName().Version;
             return v != null ? v.ToString(3) : "0.0.0";
-        }
-
-        public static string GetSourceUrl()
-        {
-            string s = SetCfg.Get(ConfigKey);
-            if (string.IsNullOrEmpty(s)) return null;
-            s = s.Trim();
-            return s.Length == 0 ? null : s;
-        }
-
-        public static string ResolveSourceUrl()
-        {
-            string s = GetSourceUrl();
-            return string.IsNullOrEmpty(s) ? DefaultSourceUrl : s;
-        }
-
-        public static string SourceKind(string url)
-        {
-            Uri u;
-            if (Uri.TryCreate(url, UriKind.Absolute, out u) &&
-                u.Host.Equals("api.github.com", StringComparison.OrdinalIgnoreCase) &&
-                u.AbsolutePath.IndexOf("/releases", StringComparison.OrdinalIgnoreCase) >= 0)
-                return "GitHub Releases API";
-            return "update.json";
         }
 
         // Adds https:// when omitted, then only accepts absolute http/https URLs.
@@ -242,8 +215,17 @@ namespace VineDock
             return info;
         }
 
+        // .NET Framework 4.x defaults to Ssl3|Tls when the executable has no target-framework
+        // configuration; GitHub API and release assets require TLS 1.2, so opt in explicitly.
+        static void EnsureTls12()
+        {
+            try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; }
+            catch { }
+        }
+
         static string FetchText(string url, int timeoutMs)
         {
+            EnsureTls12();
             HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
             req.Method = "GET";
             req.UserAgent = "VineDock/" + CurrentVersion();
@@ -281,7 +263,7 @@ namespace VineDock
         }
 
         // Non-blocking check. Callback always fires once, from a worker thread.
-        public static void CheckAsync(string sourceUrl, Action<CheckResult> done)
+        public static void CheckAsync(Action<CheckResult> done)
         {
             ThreadPool.QueueUserWorkItem(delegate
             {
@@ -289,7 +271,7 @@ namespace VineDock
                 try
                 {
                     string norm, err;
-                    if (!TryNormalizeSourceUrl(sourceUrl, out norm, out err)) throw new FormatException(err);
+                    if (!TryNormalizeSourceUrl(DefaultSourceUrl, out norm, out err)) throw new FormatException(err);
                     string json = FetchText(norm, CheckTimeoutMs);
                     ReleaseInfo r = ParseRelease(json, norm);
                     res.LatestVersion = r.Version;
@@ -336,6 +318,7 @@ namespace VineDock
                     part = final + ".part";
                     try { if (File.Exists(part)) File.Delete(part); } catch { }
 
+                    EnsureTls12();
                     HttpWebRequest req = (HttpWebRequest)WebRequest.Create(r.Url);
                     req.Method = "GET";
                     req.UserAgent = "VineDock/" + CurrentVersion();

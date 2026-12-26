@@ -3159,103 +3159,13 @@ namespace VineDock
             return ShortenText(s, 600);
         }
 
-        bool EditUpdateSource()
-        {
-            string cur = OnlineUpdate.ResolveSourceUrl();
-            using (var d = new Form())
-            {
-                d.Text = "设置更新源";
-                d.FormBorderStyle = FormBorderStyle.FixedDialog;
-                d.StartPosition = FormStartPosition.CenterParent;
-                d.MinimizeBox = false; d.MaximizeBox = false; d.ShowInTaskbar = false;
-                d.AutoScaleMode = AutoScaleMode.Dpi;
-                d.BackColor = SetUi.Content; d.ForeColor = SetUi.Text;
-                d.Font = SetFont.Body();
-                d.ClientSize = new Size(640, 286);
-                var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(20, 16, 20, 14), BackColor = SetUi.Content };
-                root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-                root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-                root.RowStyles.Add(new RowStyle(SizeType.Absolute, 46f));
-                root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-                root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
-                var tip = new Label
-                {
-                    AutoSize = true, MaximumSize = new Size(590, 0), Margin = new Padding(0, 0, 0, 6),
-                    Text = "填写以下任一种更新源地址；留空保存可恢复默认更新源：\r\n1）GitHub Releases API：https://api.github.com/repos/OWNER/REPO/releases/latest\r\n2）通用 update.json：https://example.com/VineDock/update.json\r\n\r\n默认源：putaojun-boom/VineDock 的 GitHub Releases Latest。\r\nVineDock 只会在点击“检查更新”时联网。",
-                    ForeColor = SetUi.Text, BackColor = SetUi.Content
-                };
-                var box = new TextBox
-                {
-                    Dock = DockStyle.Fill, Multiline = true, WordWrap = true, ScrollBars = ScrollBars.Vertical,
-                    BorderStyle = BorderStyle.FixedSingle, BackColor = SetUi.SearchFill, ForeColor = SetUi.Text,
-                    Text = cur, Margin = new Padding(0, 0, 0, 8)
-                };
-                var example = new Label
-                {
-                    AutoSize = true, Margin = new Padding(0, 0, 0, 6), ForeColor = SetUi.Dim, BackColor = SetUi.Content,
-                    Text = "update.json 示例：{\"version\":\"1.0.10\",\"notes\":\"更新说明\",\"url\":\"https://example.com/VineDockSetup-1.0.10.exe\",\"sha256\":\"可选，64 位 SHA-256\"}"
-                };
-                var bar = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, BackColor = SetUi.Content, Margin = new Padding(0, 4, 0, 0) };
-                var saveBtn = new Button { Text = "保存", AutoSize = true, MinimumSize = new Size(88, 32), Margin = new Padding(8, 0, 0, 0) };
-                var cancelBtn = new Button { Text = "取消", AutoSize = true, MinimumSize = new Size(88, 32), Margin = new Padding(8, 0, 0, 0), DialogResult = DialogResult.Cancel };
-                var clearBtn = new Button { Text = "恢复默认", AutoSize = true, MinimumSize = new Size(104, 32), Margin = new Padding(8, 0, 0, 0) };
-                saveBtn.Click += delegate
-                {
-                    string raw = box.Text.Trim();
-                    if (raw.Length == 0)
-                    {
-                        SetCfg.Set(OnlineUpdate.ConfigKey, null, true);
-                        d.DialogResult = DialogResult.OK; d.Close();
-                        return;
-                    }
-                    string norm, err;
-                    if (!OnlineUpdate.TryNormalizeSourceUrl(raw, out norm, out err))
-                    {
-                        MessageBox.Show(d, err, "设置更新源", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                        box.Focus();
-                        return;
-                    }
-                    SetCfg.Set(OnlineUpdate.ConfigKey, norm, true);
-                    d.DialogResult = DialogResult.OK; d.Close();
-                };
-                clearBtn.Click += delegate
-                {
-                    SetCfg.Set(OnlineUpdate.ConfigKey, null, true);
-                    d.DialogResult = DialogResult.OK; d.Close();
-                };
-                bar.Controls.Add(saveBtn); bar.Controls.Add(cancelBtn); bar.Controls.Add(clearBtn);
-                root.Controls.Add(tip, 0, 0);
-                root.Controls.Add(box, 0, 1);
-                root.Controls.Add(example, 0, 2);
-                root.Controls.Add(bar, 0, 3);
-                d.Controls.Add(root);
-                d.AcceptButton = saveBtn; d.CancelButton = cancelBtn;
-                d.Shown += delegate { box.Focus(); box.SelectionStart = box.Text.Length; };
-                if (d.ShowDialog(this) == DialogResult.OK)
-                {
-                    // Source changed: discard any previous check/download result.
-                    updateChecked = false; updateChecking = false; updateDownloading = false;
-                    updateError = null; updateLatestVersion = null; updateRelease = null; updateReadyPath = null;
-                    BuildPage("backup");
-                    return true;
-                }
-            }
-            return false;
-        }
-
         void StartUpdateCheck()
         {
             if (updateChecking || updateDownloading) return;
-            string src = OnlineUpdate.ResolveSourceUrl();
-            if (src == null)
-            {
-                MessageBox.Show(this, "未配置更新源，且默认更新源不可用。\n\n请在“更新源”中填写 GitHub Releases API 或 update.json 地址。", Brand.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
             updateChecking = true; updateChecked = false; updateError = null;
             updateLatestVersion = null; updateRelease = null; updateReadyPath = null;
             BuildPage("backup");
-            OnlineUpdate.CheckAsync(src, delegate(OnlineUpdate.CheckResult res)
+            OnlineUpdate.CheckAsync(delegate(OnlineUpdate.CheckResult res)
             {
                 OnUi(delegate
                 {
@@ -3309,7 +3219,7 @@ namespace VineDock
                         updateError = string.IsNullOrEmpty(err) ? "下载失败。" : err;
                         Program.Log("UPDATE download failed: " + updateError);
                         if (current == "backup") BuildPage("backup");
-                        MessageBox.Show(this, "下载新版本失败：\n" + updateError + "\n\n请检查网络或更新源后重试。", Brand.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        MessageBox.Show(this, "下载新版本失败：\n" + updateError + "\n\n请检查网络后重试。", Brand.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     }
                 });
             });
@@ -3530,11 +3440,9 @@ namespace VineDock
                     c=NewCard();
                     Info(c,"当前版本",typeof(SettingsForm).Assembly.GetName().Version.ToString(3));
 
-                    // 1.0.8: built-in default GitHub Releases source; standalone one-click button: check -> single confirm -> auto download + silent install.
+                    // Built-in fixed GitHub Releases source; standalone one-click button: check -> single confirm -> auto download + silent install.
                     Head("在线更新");
                     {
-                        string srcUrl = OnlineUpdate.ResolveSourceUrl();
-                        string customSrc = OnlineUpdate.GetSourceUrl();
                         string ver = typeof(SettingsForm).Assembly.GetName().Version.ToString(3);
                         bool busy = updateChecking || updateDownloading;
                         string btnText = updateDownloading ? "正在下载并自动安装…" : updateChecking ? "正在检查更新…" : "检查更新 v" + ver;
@@ -3555,14 +3463,10 @@ namespace VineDock
 
                         if (updateDownloading) Note("正在下载更新并自动安装（网络较慢时可能需要 1–3 分钟），完成后 VineDock 会自动退出；请保持设置窗口打开。");
                         else if (updateChecking) Note("正在检查最新版本…");
-                        else if (updateChecked && !string.IsNullOrEmpty(updateError)) Note("检查更新失败：" + updateError + "　请检查更新源地址或网络后重试。");
+                        else if (updateChecked && !string.IsNullOrEmpty(updateError)) Note("检查更新失败：" + updateError + "　请检查网络后重试。");
                         else if (updateRelease != null) Note("发现新版本 " + updateRelease.Version + "，点击上方按钮确认后会自动下载并静默安装。");
                         else if (updateChecked) Note("当前已是最新版本 v" + ver + "。");
                         else Note("点一下即可检查最新版本；发现新版本后只需确认一次，就会自动下载、退出并静默安装。");
-
-                        SetCard uc = NewCard();
-                        Link(uc, "更新源", OnlineUpdate.SourceKind(srcUrl) + " · 修改", delegate { EditUpdateSource(); });
-                        Note((string.IsNullOrEmpty(customSrc) ? "默认更新源：" : "自定义更新源：") + ShortenText(srcUrl, 96));
                     }
 
                     Head("完整配置备份");

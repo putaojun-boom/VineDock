@@ -6,7 +6,7 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (Test-Path (Join-Path $root 'build-health.ps1')) { $src = $root }
-else { $src = Join-Path $root '源码\VineDock-1.0.10-源码' }
+else { $src = Join-Path $root '源码\VineDock-1.0.11-源码' }
 
 if (-not (Test-Path (Join-Path $src 'build-health.ps1'))) { throw "找不到源码目录：$src（请保持压缩包解压后的目录结构）" }
 
