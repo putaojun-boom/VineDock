@@ -235,3 +235,31 @@ try {
     if ($digestCheck.Invoke($null,@($sample,$sha))) { throw 'Accepted changed bytes' }
 } finally { Remove-Item -LiteralPath $sample }
 Write-Host 'PASS: unknown-length copy, limit, cancellation and changed content'
+
+# Entirely local rollback fixture. No installer entry point, registry calls or desktop changes.
+$transaction=$setup.GetType('VineDockSetup',$true).GetMethod('WithRollback',$flags)
+$dir=Join-Path (Get-Location).Path ('回滚 演练 '+[guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $dir | Out-Null
+try {
+    $oldFile=Join-Path $dir 'version.txt'
+    $extra=Join-Path $dir '用户文档.txt'
+    [IO.File]::WriteAllText($oldFile,'previous')
+    [IO.File]::WriteAllText($extra,'keep')
+    $script:injected=$false
+    $action=[Action]{
+        [IO.File]::WriteAllText($oldFile,'new')
+        [IO.File]::WriteAllText((Join-Path $dir 'apps.ico'),'temporary')
+        $script:injected=$true
+        throw 'fixture interrupted'
+    }
+    try { $transaction.Invoke($null,@([string]$dir,$action)) } catch { if(!$script:injected){throw} }
+    if(!$script:injected -or [IO.File]::ReadAllText($oldFile) -ne 'previous' -or [IO.File]::ReadAllText($extra) -ne 'keep' -or (Test-Path (Join-Path $dir 'apps.ico'))) {
+        throw 'Rollback did not preserve original content'
+    }
+    Write-Host 'PASS: interrupted setup transaction, Unicode path and unrelated file'
+} finally {
+    foreach($file in @($oldFile,$extra,(Join-Path $dir 'apps.ico'))){
+        if(Test-Path -LiteralPath $file){Remove-Item -LiteralPath $file}
+    }
+    [IO.Directory]::Delete($dir,$false)
+}

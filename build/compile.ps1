@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory=$true)][ValidateSet('Dock','Island')][string]$Target)
+﻿param([Parameter(Mandatory=$true)][ValidateSet('Dock','Island','Tests')][string]$Target)
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path -Parent $PSScriptRoot)
 New-Item -Path scratch -ItemType Directory -Force | Out-Null
@@ -30,6 +30,11 @@ if ($island) {
     foreach ($asset in 'dock.txt','widgets.txt','iconmap.txt','avatar.png','launchpad-sort.txt','launchpad-usage.txt') {
         $flags += "/resource:assets\defaults\$asset,Defaults.$asset"
     }
+}
+if ($Target -eq 'Tests') {
+    $flags = @($flags | Where-Object { $_ -notmatch '^/(out|target|main|win32manifest|win32icon):' })
+    $flags += '/target:library','/define:VINE_TESTS','/out:scratch\VineTests.dll'
+    $sources += 'tests\Regression.cs'
 }
 & $csc @flags @sources | Tee-Object -FilePath "scratch\build-$Target.log"
 if ($LASTEXITCODE -ne 0) { throw "$Target failed ($LASTEXITCODE)" }

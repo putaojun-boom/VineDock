@@ -74,7 +74,7 @@ function Get-VersionInfo {
 }
 
 function Get-Targets {
-    $names = @('VineDock','VineIsland')
+    $names = @('VineDock','VineIsland','VineDockRecovery')
     $list = @()
     foreach ($n in $names) {
         $ps = @(Get-Process -Name $n -ErrorAction SilentlyContinue)
