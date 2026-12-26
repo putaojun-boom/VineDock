@@ -1112,6 +1112,7 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
         // Dock slot width in icon units. 1 is a normal square icon; the system strip is a wider
         // slot that holds a ring, two rate rows and four tiles side by side.
         public float WidthUnits = 1f;
+        public bool HasDesktopTile;
 
         public double Scale { get { return ScaleSpring.Value; } }
         public bool Bouncing { get { return BounceHeight > 0.01 || BounceVelocity > 0.01; } }

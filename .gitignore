@@ -9,3 +9,4 @@ publish/
 
 # Local logs
 *.log
+/scratch/

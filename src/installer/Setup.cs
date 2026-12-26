@@ -585,18 +585,28 @@ class VineDockSetup
         catch { }
     }
 
-    // 1.0.0: autostart is on by default. Installation writes the current user's Run entry and
-    // records AutostartChoice=1, so a clean install, upgrade or new Windows account all start
-    // VineDock at login through HKCU\...\Run\VineDock. A legacy VineDockGuard logon task is
-    // removed so Windows launches the dock once; the in-app toggle can still turn this off.
+    // Default on only when the user hasn't made a choice. Repair paths on upgrade.
+    internal static bool StartupEnabled(object choice)
+    {
+        return choice == null || Convert.ToString(choice) == "1";
+    }
+
     static void EnsureAutostart()
     {
         try
         {
+            bool enabled;
             using (RegistryKey k = Registry.CurrentUser.CreateSubKey(@"Software\" + AppName))
-                k.SetValue("AutostartChoice", 1, RegistryValueKind.DWord);
+            {
+                object choice = k.GetValue("AutostartChoice");
+                enabled = StartupEnabled(choice);
+                if (choice == null) k.SetValue("AutostartChoice", 1, RegistryValueKind.DWord);
+            }
             using (RegistryKey k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
-                k.SetValue(AppName, "\"" + TargetExe + "\"");
+            {
+                if (enabled) k.SetValue(AppName, "\"" + TargetExe + "\"");
+                else k.DeleteValue(AppName, false);
+            }
             RunHidden("schtasks.exe", "/Delete /TN VineDockGuard /F");
         }
         catch (Exception ex) { Trace("autostart failed: " + ex.Message); }

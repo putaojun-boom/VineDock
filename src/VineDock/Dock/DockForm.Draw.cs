@@ -233,13 +233,13 @@ namespace VineDock
                 Item it = items[labelIndex];
                 if (string.Equals(it.Target, "@system", StringComparison.OrdinalIgnoreCase))
                 {
-                    // Five buttons share one dock slot, so the bubble has to name the button under the
-                    // pointer rather than the row: 清理内存 over the ring, then 截图 / 录像 / 整理桌面 / 游戏模式.
+                    // The system buttons share one dock slot, so the bubble has to name the button under the
+                    // pointer rather than the row: 清理内存 over the ring, then 截图 / 录像 / 整理桌面 / 游戏模式 / 显示桌面.
                     if (stripZone >= 0)
                     {
                         RectangleF zring, znet, ztiles;
                         SystemStripLayout(it.Rect, out zring, out znet, out ztiles);
-                        float zcell = Math.Max(1f, ztiles.Width / 4f);
+                        float zcell = Math.Max(1f, ztiles.Width / TileCount(it));
                         float zx = stripZone == 0 ? zring.Left + zring.Width / 2f : ztiles.X + (stripZone - 1) * zcell + zcell / 2f;
                         string zoneText = StripZoneText();
                         string zoneHint = StripZoneHint();
@@ -338,6 +338,7 @@ namespace VineDock
                 case 1: return "截图";
                 case 2: return ScreenCapture.Recording ? "停止录像" : "录像";
                 case 3: return DesktopIcons.Arranging ? "正在整理…" : "整理桌面";
+                case 5: return "显示桌面";
                 case 4: return GameMode.On ? "关闭游戏模式" : "游戏模式";
             }
             return "系统";
@@ -353,6 +354,7 @@ namespace VineDock
             {
                 case 1: return "快捷键 " + HotkeyHook.Label("hotkey-screenshot", HotkeyHook.DefaultScreenshot);
                 case 3: return DesktopIcons.Arranging ? null : "右键选方式即整理 · 左键重复";
+                case 5: return "Win + D · 再点恢复窗口";
                 case 4: return "快捷键 " + HotkeyHook.Label("hotkey-gamemode", HotkeyHook.DefaultGameMode);
                 default: return null;
             }
@@ -874,20 +876,7 @@ namespace VineDock
                     else if (Math.Abs(local.X - center) < hoverPx / 2.0) hover = i;
                 }
             }
-            stripZone = -1;
-            if (stripHover >= 0 && stripHover < n)
-            {
-                RectangleF zr = items[stripHover].Rect;
-                RectangleF zring, znet, ztiles;
-                SystemStripLayout(zr, out zring, out znet, out ztiles);
-                if (local.X >= zr.Left && local.X <= zring.Right + Px(4) && local.Y >= zr.Top && local.Y <= zr.Bottom) stripZone = 0;
-                else if (local.X >= ztiles.Left && local.X <= ztiles.Right + Px(2))
-                {
-                    float zcell = Math.Max(1f, ztiles.Width / 4f);
-                    int zi = (int)((local.X - ztiles.X) / zcell);
-                    stripZone = 1 + Math.Max(0, Math.Min(3, zi));
-                }
-            }
+            stripZone = stripHover >= 0 ? StripZoneAt(items[stripHover], local.X, local.Y) : -1;
 
             double dt;
             if (wasBusy) dt = vsync.Frame(clock.Next());

@@ -28,7 +28,7 @@
     schedule();
   }
   function interact(){touched=true; demo=0; clearTimeout(hoverEnd)}
-  // VineDock 1.0.11: TrackPointer, ScaleSpring.Step and StepBounce.
+  // VineDock 1.0.10: TrackPointer, ScaleSpring.Step and StepBounce.
   function draw(now){
     frame=0;
     const dt=lastTime?limit((now-lastTime)/1000,.001,.05):1/60;
@@ -122,6 +122,7 @@
     scene.setPointerCapture(e.pointerId);aim(x);
     hold=setTimeout(()=>{
       if(!press||press.moved)return;
+      press.order=order.slice();
       drag=item;item.button.classList.add('grab');schedule();
     },380);
   });
@@ -130,6 +131,7 @@
     if(!press||press.id!==e.pointerId)return;
     clearTimeout(hold);
     if(drag){
+      if(cancel && press.order)order.splice(0,order.length,...press.order);
       drag.button.classList.remove('grab');drag.shifting=true;drag=null;
       order.forEach(b=>scene.insertBefore(b.button,tip));
       reset.hidden=order.every((item,i)=>item===initial[i]);

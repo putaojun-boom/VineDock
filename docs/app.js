@@ -61,25 +61,30 @@
     });
   });
 
-  /* ---------- 滚动入场动画 ---------- */
-  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (!reduce && 'IntersectionObserver' in window) {
-    var items = Array.prototype.slice.call(document.querySelectorAll(
-      '.sec-head, .card, .more, .theme-grid, .theme-detail, .split, .modes, .mode-note, .release, .faq, .hero-demo'
-    ));
-    document.body.classList.add('anim');
-    items.forEach(function (el) { el.classList.add('reveal'); });
-    var io = new IntersectionObserver(function (entries) {
-      entries.forEach(function (entry) {
-        if (entry.isIntersecting) {
-          entry.target.classList.add('in');
-          io.unobserve(entry.target);
-        }
-      });
-    }, { rootMargin: '0px 0px -6% 0px', threshold: 0.04 });
-    items.forEach(function (el) { io.observe(el); });
-  }
-
+  const tabs=[...document.querySelectorAll('[data-feature]')];
+  tabs.forEach(tab=>tab.addEventListener('click',()=>{
+    tabs.forEach(button=>{
+      const on=tab===button;
+      button.setAttribute('aria-pressed',String(on));
+      document.getElementById(button.getAttribute('aria-controls')).hidden=!on;
+    });
+  }));
+  const sections=[...links.querySelectorAll('a')];
+  const highlight=()=>{
+    const current=sections.filter(a=>document.querySelector(a.hash).getBoundingClientRect().top<=145).pop();
+    for(const link of sections) {
+      if(link===current) link.setAttribute('aria-current','location');
+      else link.removeAttribute('aria-current');
+    }
+  };
+  window.addEventListener('scroll',highlight,{passive:true});highlight();
+  document.addEventListener('click',e=>{if(!nav.contains(e.target))setMenu(false)});
+const desktopSwitch=document.getElementById('desktop-switch');
+desktopSwitch.addEventListener('click',()=>{
+ const hidden=desktopSwitch.closest('.desktop-stage').classList.toggle('cleared');
+ desktopSwitch.setAttribute('aria-pressed',String(hidden));
+ desktopSwitch.querySelector('span').textContent=hidden?'恢复窗口':'显示桌面';
+});
 const pick=document.querySelectorAll('[data-panel]'),preview=document.getElementById('islePreview');
 pick.forEach(btn=>btn.addEventListener('click',()=>{
   pick.forEach(b=>b.setAttribute('aria-pressed',String(b===btn)));
@@ -87,12 +92,24 @@ pick.forEach(btn=>btn.addEventListener('click',()=>{
   preview.alt='灵动岛'+btn.textContent+'界面预览';
 }));
 const sun=document.getElementById('sun');
-sun.onclick=()=>{const light=document.body.classList.toggle('day');sun.textContent=light?'夜景':'日景';sun.setAttribute('aria-pressed',light)};
-document.querySelectorAll('.card .media img,.frame img').forEach(img=>{
- const open=document.createElement('button');open.type='button';open.className='zoom';open.setAttribute('aria-label','放大查看'+img.alt);
- img.replaceWith(open);open.appendChild(img);
+function lightMode(light){
+  document.body.classList.toggle('day',light);
+  sun.setAttribute('aria-pressed',String(light));
+  sun.title=light?'切换到夜景':'切换到日景';
+  sun.setAttribute('aria-label',sun.title);
+  document.querySelector('meta[name=theme-color]').content=light?'#f7faff':'#080f1b';
+}
+try{lightMode(localStorage.getItem('vine-scene')==='day')}catch{lightMode(false)}
+sun.onclick=()=>{
+  lightMode(!document.body.classList.contains('day'));
+  try{localStorage.setItem('vine-scene',document.body.classList.contains('day')?'day':'night')}catch{}
+};
+document.querySelectorAll('.card .media img:not(#islePreview),.frame img').forEach(img=>{
+ const settings=img.closest('.music-view');
+ const open=settings?document.querySelector('.view-config'):document.createElement('button');open.type='button';if(!settings)open.className='zoom';open.setAttribute('aria-label','放大查看'+img.alt);
+ if(!settings){img.replaceWith(open);open.appendChild(img);}
  open.onclick=()=>{
- const d=document.createElement('dialog');d.className='viewer';const x=document.createElement('button');x.textContent='关闭';x.onclick=()=>d.close();
+ const d=document.createElement('dialog');d.className='viewer';d.setAttribute('aria-label',img.alt);const x=document.createElement('button');x.textContent='关闭';x.onclick=()=>d.close();
  d.append(img.cloneNode(),x);document.body.append(d);d.onclose=()=>d.remove();d.onclick=e=>{if(e.target===d)d.close()};d.showModal()
  };
 });

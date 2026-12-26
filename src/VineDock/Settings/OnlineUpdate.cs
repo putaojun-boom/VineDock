@@ -170,7 +170,7 @@ namespace VineDock
                 object assetsObj;
                 object[] assets = null;
                 if (root.TryGetValue("assets", out assetsObj)) assets = assetsObj as object[];
-                string fallbackExe = null, fallbackSha = null;
+                string expected = "VineDockSetup-" + info.Version + ".exe";
                 if (assets != null)
                 {
                     foreach (object o in assets)
@@ -183,19 +183,12 @@ namespace VineDock
                         string digest = Str(a, "digest").Trim();
                         string sha = "";
                         if (digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase)) sha = digest.Substring(7).Trim();
-                        if (name.StartsWith("VineDockSetup", StringComparison.OrdinalIgnoreCase) &&
-                            name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                        if (string.Equals(name, expected, StringComparison.OrdinalIgnoreCase) &&
+                            string.Equals(System.IO.Path.GetFileName(new Uri(dl).AbsolutePath), expected, StringComparison.OrdinalIgnoreCase))
                         {
                             info.Url = dl; info.Sha256 = sha; break;
                         }
-                        if (fallbackExe == null && name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-                        { fallbackExe = dl; fallbackSha = sha; }
                     }
-                }
-                if (string.IsNullOrEmpty(info.Url))
-                {
-                    info.Url = fallbackExe ?? "";
-                    info.Sha256 = fallbackSha ?? "";
                 }
                 if (string.IsNullOrEmpty(info.Url))
                     throw new FormatException("该 GitHub 发布中没有可用的 VineDockSetup-*.exe 安装包附件");

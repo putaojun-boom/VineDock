@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>VineDock 1.0.15 · Windows 11 桌面工具</title>
-<meta name="description" content="查看 VineDock 1.0.15 的程序坞、灵动岛、小组件和六种主题，了解如何保存图标布局、回到 Windows 原生桌面和检查更新。">
+<title>VineDock 1.0.16 · Windows 11 桌面工具</title>
+<meta name="description" content="查看 VineDock 1.0.16 的程序坞、灵动岛、小组件和六种主题，了解如何保存图标布局、回到 Windows 原生桌面和检查更新。">
 <meta name="theme-color" content="#0a1618">
 <link rel="icon" href="assets/logo.png" type="image/png">
-<link rel="stylesheet" href="style.css?v=1011d"><meta property="og:title" content="VineDock · 你的 Windows 11 桌面"><meta property="og:image" content="https://putaojun-boom.github.io/VineDock/assets/cover-1011.jpg">
+<link rel="stylesheet" href="style.css?v=1016"><meta property="og:title" content="VineDock · 你的 Windows 11 桌面"><meta property="og:image" content="https://putaojun-boom.github.io/VineDock/assets/cover-1016.jpg">
 </head>
 <body>
 
@@ -22,12 +22,13 @@
     <nav class="nav-links" id="navLinks" aria-label="页面导航">
       <a href="#features">功能亮点</a>
       <a href="#themes">外观主题</a>
-      <a href="#modes">四种模式</a>
-      <a href="#release">版本更新</a>
+      <a href="#modes">桌面模式</a>
+      <a href="#release">版本下载</a>
       <a href="#faq">常见问题</a>
     </nav>
     <div class="nav-tools">
-<button id="sun" type="button" aria-label="切换日夜背景" aria-pressed="false">日景</button><a class="ver" href="#release">v1.0.15</a>
+<button id="sun" type="button" aria-label="切换到日景" title="切换到日景" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/></svg><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 13A9 9 0 1 1 11 3a7.5 7.5 0 0 0 10 10Z"/></svg></button>
+<a class="git" href="https://github.com/putaojun-boom/VineDock" title="GitHub 源码" aria-label="GitHub 源码"><svg viewBox="0 0 16 16" width="21" height="21" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38l-.01-1.49c-2.23.48-2.7-.95-2.7-.95-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.71 1.22 1.87.87 2.33.67.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.22 2.2.82a7.7 7.7 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.87 3.76-3.65 3.96.29.25.54.73.54 1.48l-.01 2.19c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg></a>
       <button class="burger" id="burger" type="button" aria-label="打开导航菜单" aria-expanded="false" aria-controls="navLinks">
         <span></span><span></span>
       </button>
@@ -39,53 +40,33 @@
 
 <!-- ===== 首屏 ===== -->
 <section class="hero" id="top">
-  <div class="wrap">
     <div class="hero-copy">
-      <p class="eyebrow"><i aria-hidden="true"></i>VineDock 1.0.15 · Windows 11 桌面外壳</p>
-      <h1>让桌面，<em>焕然一新</em></h1>
-<p class="hero-lead">为 Windows 11 添加程序坞与灵动岛，按自己的习惯摆放图标、时钟和文档。</p>
-      <div class="hero-actions"><a class="btn solid installer" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.0.15/VineDockSetup-1.0.15.exe"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20" fill="currentColor"><path d="M0 0h9v9H0zM11 0h9v9h-9zM0 11h9v9H0zM11 11h9v9h-9z"/></svg>下载 Windows 版</a><a class="btn ghost" href="#dock-preview">体验程序坞</a></div><p class="install-note">Windows 11 · 12.1 MiB</p>
+      <a class="version" href="#release">Windows 11 <span></span> v1.0.16</a>
+      <h1>VineDock</h1>
+      <p class="hero-lead"><span>程序坞、灵动岛、小组件，</span><span>在桌面各就各位。</span></p>
+      <div class="hero-actions"><a class="btn solid installer" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.0.16/VineDockSetup-1.0.16.exe" download="VineDockSetup-1.0.16.exe"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20" fill="currentColor"><path d="M0 0h9v9H0zM11 0h9v9h-9zM0 11h9v9H0zM11 11h9v9h-9z"/></svg>下载 Windows 版</a><a class="btn ghost" href="#features"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>体验回桌面</a></div>
+      <p class="install-note">12.1 MiB <span>·</span> 未签名 <span>·</span> <a href="#verify">校验文件</a></p>
     </div>
-<div class="showcase">
- <div class="isle"><img id="islePreview" src="assets/island-music.png" alt="灵动岛音乐界面预览"></div>
- <div class="pick" role="group" aria-label="查看灵动岛不同界面"><button aria-pressed="true" data-panel="music">音乐</button><button aria-pressed="false" data-panel="focus">专注</button><button aria-pressed="false" data-panel="reminder">提醒</button></div>
- <p>灵动岛界面预览 · 示例数据</p></div>
-
+    <div class="try">
+      <div class="dock-scene" id="dock-preview"><div class="dock-canvas"><div class="dock-strip" role="group" aria-label="程序坞交互预览" aria-describedby="dock-tip"><div class="dock-base"></div><i class="dock-split"></i><button type="button" class="sample-icon" data-id="0" aria-label="文档" style="left:37.40234375%"><img src="assets/dock-documents.png" alt="" draggable="false"></button><button type="button" class="sample-icon" data-id="1" aria-label="邮件" style="left:45.60546875%"><img src="assets/dock-mail.png" alt="" draggable="false"><span class="lamp"></span></button><button type="button" class="sample-icon" data-id="2" aria-label="照片" style="left:53.80859375%"><img src="assets/dock-photos.png" alt="" draggable="false"></button><button type="button" class="sample-icon" data-id="3" aria-label="音乐" style="left:62.01171875%"><img src="assets/dock-music.png" alt="" draggable="false"><span class="lamp"></span></button><button type="button" class="sample-icon" data-id="4" aria-label="时钟" style="left:70.21484375%"><img src="assets/dock-clock.png" alt="" draggable="false"></button><button type="button" class="sample-icon" data-id="5" aria-label="日历" style="left:80.76171875%"><img src="assets/dock-calendar.png" alt="" draggable="false"><span class="lamp"></span></button><button type="button" class="sample-icon" data-id="6" aria-label="系统设置" style="left:88.96484375%"><img src="assets/dock-system-settings.png" alt="" draggable="false"></button><span class="dock-label" hidden></span></div></div></div>
+      <div class="hint"><span id="dock-tip"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 3 16 8-7 2-2 7Z"/></svg>悬停放大 · 轻点弹跳 · 长按拖动</span><button id="resetDock" hidden>恢复顺序</button></div>
+    </div>
+</section><section class="section" id="features"><div class="wrap">
+  <header class="sec-head"><p class="kicker">功能亮点</p><h2>桌面上的常用工具</h2></header>
+  <div class="switches" role="group" aria-label="浏览功能"><button type="button" data-feature="desktop" aria-pressed="true" aria-controls="feature-desktop"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M12 17v4m-5 0h10"/></svg>回桌面</button><button type="button" data-feature="0" aria-pressed="false" aria-controls="feature-0"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="6"/><path d="M7 11v2m3-4v6m3-5v4m3-3v2"/></svg>灵动岛</button><button type="button" data-feature="1" aria-pressed="false" aria-controls="feature-1"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M3 11h18M12 11v10"/></svg>小组件</button><button type="button" data-feature="2" aria-pressed="false" aria-controls="feature-2"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M2 10h20M6 7h1m3 0h1"/></svg>菜单栏</button><button type="button" data-feature="3" aria-pressed="false" aria-controls="feature-3"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>图标整理</button></div>
+  <div class="panels"><article class="card" id="feature-desktop">
+  <div class="body"><h3>一键显示桌面</h3>
+    <p>点击程序坞中手柄右侧的显示器，收起窗口。再点一次，恢复刚才收起的窗口。</p>
+    <p class="demo-key"><kbd>Win</kbd> + <kbd>D</kbd>　系统快捷键</p>
+    <p>也可从电源菜单操作。想隐藏按钮，打开「设置 → 程序坞」即可。</p>
   </div>
-</section>
-
-<!-- ===== 功能亮点 ===== -->
-<section class="section" id="features">
-  <div class="wrap">
-    <header class="sec-head">
-      <p class="kicker">功能亮点</p>
-<h2>从程序坞到桌面整理</h2>
-<p class="lead">外观、灵动岛和菜单栏设置图沿用 1.0.10 的界面截图（1.0.15 外观未改动）。其余图片为程序内置预览与示例数据。程序坞支持互动，其他功能图片可点击放大。</p>
-    </header>
-
-    <div class="cards">
-
-      <article class="card span-12">
-        <div class="dock-scene" id="dock-preview"><div class="dock-canvas"><div class="dock-strip" role="group" aria-label="程序坞交互预览" aria-describedby="dock-tip"><div class="dock-base"></div><i class="dock-split"></i><button type="button" class="sample-icon" data-id="0" aria-label="文档" style="left:37.40234375%"><img src="assets/dock-documents.png" alt="" draggable="false"></button><button type="button" class="sample-icon" data-id="1" aria-label="邮件" style="left:45.60546875%"><img src="assets/dock-mail.png" alt="" draggable="false"><span class="lamp"></span></button><button type="button" class="sample-icon" data-id="2" aria-label="照片" style="left:53.80859375%"><img src="assets/dock-photos.png" alt="" draggable="false"></button><button type="button" class="sample-icon" data-id="3" aria-label="音乐" style="left:62.01171875%"><img src="assets/dock-music.png" alt="" draggable="false"><span class="lamp"></span></button><button type="button" class="sample-icon" data-id="4" aria-label="时钟" style="left:70.21484375%"><img src="assets/dock-clock.png" alt="" draggable="false"></button><button type="button" class="sample-icon" data-id="5" aria-label="日历" style="left:80.76171875%"><img src="assets/dock-calendar.png" alt="" draggable="false"><span class="lamp"></span></button><button type="button" class="sample-icon" data-id="6" aria-label="系统设置" style="left:88.96484375%"><img src="assets/dock-system-settings.png" alt="" draggable="false"></button><span class="dock-label" hidden></span></div></div></div>
-        <div class="body">
-          <div class="dock-heading"><h3>程序坞</h3><button id="resetDock" hidden>恢复顺序</button></div>
-<p id="dock-tip">在上方图标间滑动，试试放大效果。轻点让图标弹跳，长按后左右拖动可调整顺序。</p><p>在 VineDock 的「设置 → 程序坞」里可以调整大小和放大程度。网页只演示动效与排序，不会打开应用。</p>
-          <ul class="chips">
-            <li>悬停放大</li>
-            <li>窗口预览</li>
-            <li>拖拽排序</li>
-            <li>文件拖放</li>
-            <li>废纸篓</li>
-            <li>右键菜单</li>
-          </ul>
-        </div>
-      </article>
-
-      <article class="card span-7">
-<div class="media dark"><img src="assets/island-1010.png" alt="灵动岛设置中的外观、提醒和专注倒计时"></div>
-
-        <div class="body">
-          <h3>灵动岛</h3>
+  <div class="desktop-stage">
+    <div class="sample-windows" aria-hidden="true"><img src="assets/appearance-1010.png" alt=""><img src="assets/menubar-1010.png" alt=""></div>
+    <button type="button" id="desktop-switch" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M12 17v4m-5 0h10"/></svg><span>显示桌面</span></button>
+    <p>网页演示，仅收起上方示例窗口</p>
+  </div>
+</article><article class="card" id="feature-0" hidden>
+     <div class="body"><h3>灵动岛</h3>
 <p>在设置里选择胶囊或刘海等外观，调整展开尺寸。播放时可查看曲目信息，支持定位的播放器可拖动进度。空闲时可以计时、设提醒或暂存文件。</p>
           <ul class="chips">
             <li>音乐与歌词</li>
@@ -95,15 +76,12 @@
             <li>提醒</li>
             <li>下载与文件暂存</li>
           </ul>
-        </div>
-      </article>
-
-      <article class="card span-5">
-        <div class="media light">
-          <img src="assets/widgets-tone.png" width="800" height="830" alt="VineDock 小组件程序内置渲染（合成示意数据）：翻页时钟、日历与农历节日倒数、常用文档和工作收纳框，展示深色与浅色两种主题色调。">
-        </div>
-        <div class="body">
-          <h3>桌面小组件</h3>
+        <button class="view-config"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h5m4 0h9M3 17h10m4 0h4"/><circle cx="10" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>查看灵动岛设置</button></div>
+     <div class="media music-view"><div class="showcase">
+ <div class="isle"><img id="islePreview" src="assets/island-music.png" alt="灵动岛音乐界面预览"></div>
+ <div class="pick" role="group" aria-label="查看灵动岛不同界面"><button aria-pressed="true" data-panel="music">音乐</button><button aria-pressed="false" data-panel="focus">专注</button><button aria-pressed="false" data-panel="reminder">提醒</button></div>
+ <p>灵动岛界面预览 · 示例数据</p></div><div hidden><img src="assets/island-1010.png" alt="灵动岛设置中的外观、提醒和专注倒计时"></div></div></article><article class="card" id="feature-1" hidden>
+     <div class="body"><h3>桌面小组件</h3>
 <p>翻页时钟显示时、分、秒和日期。日历可看农历与节日倒数。常用文档、工作收纳框和 GitHub 热榜也能放到桌面，位置摆好后可以固定。</p>
           <ul class="chips">
             <li>翻页时钟</li>
@@ -113,14 +91,8 @@
             <li>GitHub 热榜</li>
           </ul>
         </div>
-      </article>
-
-      <article class="card span-12 row">
-        <div class="media dark settings-media">
-<img src="assets/menubar-1010.png" alt="菜单栏设置中的高度、状态读数和右侧项目顺序">
-        </div>
-        <div class="body">
-          <h3>顶部菜单栏</h3>
+     <div class="media "><img src="assets/widgets-tone.png" width="800" height="830" alt="VineDock 小组件程序内置渲染（合成示意数据）：翻页时钟、日历与农历节日倒数、常用文档和工作收纳框，展示深色与浅色两种主题色调。"></div></article><article class="card" id="feature-2" hidden>
+     <div class="body"><h3>顶部菜单栏</h3>
 <p>在「菜单栏」里调整顶栏高度和文字大小，按需显示 CPU、内存、磁盘与网速读数。右侧项目可以重新排序。</p>
           <ul class="chips">
             <li>前台应用菜单</li>
@@ -129,27 +101,18 @@
             <li>控制中心入口</li>
           </ul>
         </div>
-      </article>
-
-      <article class="card span-12">
-        <div class="media dark">
-          <img src="assets/desktop-sort-settings.jpg" width="1140" height="475" alt="VineDock「设置 → 通用」程序内置渲染：桌面整理方式、恢复自定义布局、锁定自定义布局与保存当前桌面摆放为自定义。">
-        </div>
-        <div class="body">
-          <h3>桌面图标整理</h3>
-<p>在程序坞的「整理方式」菜单里选中一项，桌面就会整理一次。六种选项包括居中网格、自定义、名称顶部横排、类型对称分区、修改时间右下最新和 Windows 经典右侧竖排。</p>
+     <div class="media "><img src="assets/menubar-1010.png" alt="菜单栏设置中的高度、状态读数和右侧项目顺序"></div></article><article class="card" id="feature-3" hidden>
+     <div class="body"><h3>桌面图标整理</h3>
+<p>选择排列方式即可整理桌面。按名称从顶部横排，按类型左右分区，或把最近修改的文件放在右下角。也可使用居中网格、右侧竖排，或恢复保存的自定义布局。</p>
           <ul class="chips">
             <li>六种整理方式</li>
             <li>自定义布局保存</li>
 <li>布局锁定与恢复</li>
           </ul>
         </div>
-      </article>
-
-    </div>
-
-    <h3 class="more-title">更多实用功能</h3>
-    <div class="more" aria-label="更多功能">
+     <div class="media "><img src="assets/desktop-sort-settings.jpg" width="1140" height="475" alt="VineDock「设置 → 通用」程序内置渲染：桌面整理方式、恢复自定义布局、锁定自定义布局与保存当前桌面摆放为自定义。"></div></article></div>
+  <div class="more" aria-label="更多功能">
+    <div class="item"><span class="ico" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="20" height="10" rx="4"/><path d="M7 12h.3m4.7 0h.3m4.7 0h.3" stroke-width="3"/></svg></span><div><h3><a href="#dock-preview">程序坞</a></h3><p>固定常用应用，悬停预览窗口，拖动图标调整顺序。首页可试用放大和排序，演示不会打开应用。</p></div></div>
       <div class="item">
         <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6"/></svg></span>
         <div>
@@ -211,8 +174,8 @@
   <div class="wrap">
     <header class="sec-head">
       <p class="kicker">外观主题</p>
-      <h2>六种主题，<br>一起换掉整套桌面的气质</h2>
-<p class="lead">点击主题缩略图查看配色说明。在软件的「设置 → 外观」中可以实际切换主题。</p>
+      <h2>为壁纸挑一套配色</h2>
+<p class="lead">选择下方主题查看配色，在 VineDock 的「设置 → 外观」里应用。</p>
     </header>
 
     <div class="theme-grid" role="group" aria-label="外观主题">
@@ -231,7 +194,7 @@
       <button class="theme-card" type="button" data-theme="mist-night" aria-pressed="true">
         <img src="assets/theme-mist-night.png" width="484" height="194" alt="「雾岛·夜」主题预览：深青色夜空、圆月与暗色程序坞。">
         <span class="meta"><strong>雾岛·夜</strong><span>深青底色与珊瑚橙强调色</span></span>
-        <span class="badge">预览</span>
+
       </button>
       <button class="theme-card" type="button" data-theme="paper" aria-pressed="false">
         <img src="assets/theme-paper.png" width="484" height="194" alt="「雪白」主题预览：浅灰白雪山背景与纯白程序坞。">
@@ -247,8 +210,8 @@
 
     <div class="split">
       <figure class="frame">
-<img src="assets/appearance-1010.png" alt="外观页中六个主题、收纳框文字样式与强调色">
-<figcaption>VineDock · 设置 → 外观</figcaption>
+<img src="assets/appearance-1010.png" alt="1.0.10 外观页中六个主题、收纳框文字样式与强调色">
+<figcaption>VineDock 设置 → 外观 · 1.0.10 界面示例</figcaption>
       </figure>
       <div class="split-copy">
 <h3>微调壁纸上的文字与颜色</h3>
@@ -263,38 +226,38 @@
   </div>
 </section>
 
-<!-- ===== 四种模式 ===== -->
+<!-- ===== 桌面模式 ===== -->
 <section class="section" id="modes">
   <div class="wrap">
     <header class="sec-head">
       <p class="kicker">四种模式</p>
-      <h2>该专注时专注，<br>该游戏时回到原生桌面</h2>
+      <h2>随时切回原生桌面</h2>
 <p class="lead">定时专注会到点恢复。手动游戏模式由你开启和结束，不根据前台游戏自动切换。</p>
     </header>
 
     <div class="modes">
       <article class="mode">
-        <span class="num">01 · 默认</span>
+        <span class="num">默认</span>
         <h3>完整桌面</h3>
 <p>程序坞、菜单栏、灵动岛和小组件按你的设置运行。</p>
 <div class="key"><span class="tag">日常使用</span></div>
       </article>
       <article class="mode">
-        <span class="num">02 · 定时</span>
+        <span class="num">定时</span>
         <h3>定时专注</h3>
 <p>在通用设置中选择 25、45、60 或 90 分钟。暂时收起程序坞、暂停通知，主进程保留。可提前结束。</p>
         <div class="key"><span class="tag">到点自动恢复</span></div>
       </article>
       <article class="mode feature">
-        <span class="num">03 · 手动游戏模式</span>
+        <span class="num">手动游戏模式</span>
         <h3>原生待机</h3>
 <p>手动开启后，程序坞、顶栏、灵动岛和后台服务退出，任务栏交还 Windows。VineDock 在托盘待机，可双击托盘图标或用恢复快捷键返回。</p>
         <div class="key"><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>G</kbd></div>
       </article>
       <article class="mode">
-        <span class="num">04 · 退出</span>
+        <span class="num">退出</span>
         <h3>完全退出</h3>
-        <p>在原生待机的托盘图标上右键选择「完全退出 VineDock」，托盘与恢复快捷键也会移除；配置和自启动设置保留，之后重新打开 VineDock.exe 即可。</p>
+        <p>在原生待机的托盘图标上右键选择「完全退出 VineDock」，托盘与恢复快捷键也会移除。配置和自启动设置保留，之后重新打开 VineDock.exe 即可。</p>
         <div class="key"><span class="tag">托盘右键</span></div>
       </article>
     </div>
@@ -308,29 +271,18 @@
   <div class="wrap release">
     <div class="rel-side">
       <p class="kicker">版本更新</p>
-      <p class="vernum">1.0.15</p>
-<p class="rel-date">2026-12-26 · 正式版</p><div class="release-tools"><a class="btn solid installer" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.0.15/VineDockSetup-1.0.15.exe"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20" fill="currentColor"><path d="M0 0h9v9H0zM11 0h9v9h-9zM0 11h9v9H0zM11 11h9v9h-9z"/></svg>下载 Windows 版</a><a class="repo" href="https://github.com/putaojun-boom/VineDock/releases/tag/v1.0.15">GitHub 发布页</a></div>
-<p class="lead">从 1.0.10 升级：修复在线检查更新时的 SSL/TLS 错误，并移除「更新源」设置，统一使用内置 GitHub 更新源。</p>
+      <h2 class="vernum">v1.0.16</h2>
+<p class="rel-date">2026-12-26 · 正式版</p><div class="release-tools"><a class="btn solid installer" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.0.16/VineDockSetup-1.0.16.exe" download="VineDockSetup-1.0.16.exe"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20" fill="currentColor"><path d="M0 0h9v9H0zM11 0h9v9h-9zM0 11h9v9H0zM11 11h9v9h-9z"/></svg>下载 Windows 版</a><a class="repo" href="https://vinedock.largepopcorn1024.chatgpt.site/downloads/VineDockSetup-1.0.16.exe">备用下载</a></div>
+<nav class="release-more" aria-label="其他下载"><a class="repo" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.0.16/VineUninstall-1.0.16.exe">卸载器</a><a class="repo" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.0.16/VineDock-1.0.16-release.zip">完整发布包</a><a class="repo" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.0.16/VineDock-1.0.16-source.zip">源码</a></nav><p class="lead">新增显示桌面按钮，修复连续点击和更新文件选择问题，升级时保留你的登录启动偏好。</p>
     </div>
     <div class="rel-main">
       <ol class="rel-list">
-        <li>
-          <span class="dot">01</span>
-<div><h3>修复在线更新</h3><p>修复点击「检查更新」时出现“未能创建 SSL/TLS 安全通道”的问题，在线检查与下载安装包均显式启用 TLS 1.2。</p></div>
-        </li>
-        <li>
-          <span class="dot">02</span>
-<div><h3>检查更新</h3><p>打开「设置 → 备份与关于 → 在线更新」，点击「检查更新 v1.0.15」，即可查询 GitHub Releases 上的最新正式版。</p></div>
-        </li>
-        <li>
-          <span class="dot">03</span>
-<div><h3>确认后升级</h3><p>确认后自动下载并校验 SHA-256，随后程序退出并启动安装器；安装完成后会自动重新启动 VineDock，无需手动打开。</p></div>
-        </li>
-        <li>
-          <span class="dot">04</span>
-<div><h3>更简洁的设置</h3><p>移除「更新源」设置与弹窗，固定使用内置的 GitHub 更新源，旧配置里的自定义地址不再生效。</p></div>
-        </li>
-      </ol>
+<li><div><h3>显示桌面</h3><p>点击程序坞手柄右侧的显示器图标即可切换。也可以独立使用 Windows 自带的 Win + D。</p></div></li>
+<li><div><h3>操作更准确</h3><p>修复连续点击工具按钮时偶尔漏掉第二次操作的问题。按钮、提示和点击区域使用相同的位置计算。</p></div></li>
+<li><div><h3>在线升级</h3><p>进入「设置 → 备份与关于 → 在线更新」，检查更新并确认安装。升级完成后 VineDock 会自动重新启动。</p></div></li>
+<li><div><h3>安装包核对</h3><p>新版只选择与发布版本匹配的安装器。如果缺少安装包，会停止更新并提示。</p></div></li>
+</ol>
+<div class="rel-note" id="verify"><b>安装包校验 · SHA-256</b><p>安装程序尚未进行代码签名。请在运行前核对文件名和校验值。</p><code>VineDockSetup-1.0.16.exe</code><code>C3B548EAF1023A24B3DF6F677189E38C280139E3DEFC57369B28AFDA0906C8B0</code><a class="repo" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.0.16/SHA256SUMS.txt">下载 GitHub 校验清单</a></div>
     </div>
   </div>
 </section>
@@ -341,10 +293,10 @@
     <header class="sec-head">
       <p class="kicker">常见问题</p>
       <h2>使用帮助</h2>
-      <p class="lead">以下答案均按 VineDock 1.0.15 的设置项与程序行为整理。</p>
+
     </header>
 
-    <div class="faq">
+    <div class="faq"><details><summary>显示桌面和整理桌面有什么区别？</summary><div class="a"><p>显示器按钮调用 Windows 的显示桌面功能，收起窗口，不移动桌面图标。四格图标才是整理桌面。需要恢复窗口时，再次点击显示器按钮。</p></div></details>
       <details open>
 <summary>怎么隐藏程序坞底板？</summary>
         <div class="a">
@@ -362,7 +314,7 @@
         <summary>怎么暂时回到 Windows 原生桌面？</summary>
         <div class="a">
           <p>按 <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>G</kbd>，或在「设置 → 通用」里点击「手动游戏模式」。进入原生待机后，VineDock 只保留一个空闲优先级的待机进程、托盘图标与恢复快捷键；再按一次 <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>G</kbd>，或双击托盘图标就能恢复。</p>
-          <p>想彻底关闭：在待机模式的托盘图标上右键 →「完全退出 VineDock」，之后需要重新打开 VineDock.exe。</p>
+          <p>要完全关闭，请在待机模式的托盘图标上右键 并选择「完全退出 VineDock」，之后需要重新打开 VineDock.exe。</p>
         </div>
       </details>
       <details>
@@ -387,13 +339,13 @@
       <details>
         <summary>VineDock 会联网吗？</summary>
         <div class="a">
-<p>点击检查更新会访问内置的 GitHub Releases 更新源。歌词查询、GitHub 热榜、网站图标和投屏等功能也可能需要网络。歌词与网站图标的联网选项可在设置中调整。</p>
+<p>点击检查更新会访问配置的更新源。歌词查询、GitHub 热榜、网站图标和投屏等功能也可能需要网络。歌词与网站图标的联网选项可在设置中调整。</p>
         </div>
       </details>
       <details>
         <summary>支持哪些系统？在哪里下载安装包？</summary>
         <div class="a">
-<p>VineDock 面向 Windows 11。请在 <a class="repo" href="https://github.com/putaojun-boom/VineDock/releases/tag/v1.0.15">GitHub 正式发布页</a> 核对版本和附件。也可直接<a class="repo" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.0.15/VineDockSetup-1.0.15.exe">下载 1.0.15 安装包</a>。</p>
+<p>VineDock 面向 Windows 11。请在 <a class="repo" href="https://github.com/putaojun-boom/VineDock/releases/tag/v1.0.16">GitHub 正式发布页</a> 核对版本和附件。也可直接<a class="repo" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.0.16/VineDockSetup-1.0.16.exe" download>下载 1.0.16 安装包</a>。</p>
         </div>
             </details>
       <details>
@@ -417,12 +369,12 @@
         <span>让桌面，焕然一新</span>
       </div>
     </div>
-<p class="f-note">© 2026 VineDock · 1.0.15<br>Windows 11 桌面工具</p>
+<p class="f-note">© 2026 VineDock · 1.0.16<br>Windows 11 桌面工具</p>
 <a class="to-top" href="#top">回到顶部</a>
   </div>
 </footer>
 
-<script src="app.js?v=1011d"></script>
-<script src="dock.js?v=1"></script>
+<script src="app.js?v=1016"></script>
+<script src="dock.js?v=16"></script>
 </body>
 </html>

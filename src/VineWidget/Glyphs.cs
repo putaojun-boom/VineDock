@@ -25,7 +25,8 @@ namespace VineWidget
         Record,
         More,
         Gamepad,
-        Branch
+        Branch,
+        Desktop
     }
 
     static class Glyph
@@ -47,6 +48,13 @@ namespace VineWidget
 
                 switch (kind)
                 {
+
+                    case GlyphKind.Desktop:
+                        g.DrawRoundRect(pen, x + .04f*w, y + .12f*h, w*.92f, h*.61f, w*.1f);
+                        g.DrawLine(pen, cx, y + .73f*h, cx, y + .91f*h);
+                        g.DrawLine(pen, x + .30f*w, y + .91f*h, x + .70f*w, y + .91f*h);
+                        break;
+
                     case GlyphKind.Clock:
                         g.DrawEllipse(pen, x + w * 0.08f, y + h * 0.08f, w * 0.84f, h * 0.84f);
                         g.DrawLine(pen, cx, cy, cx, y + h * 0.28f);

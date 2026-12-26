@@ -2118,7 +2118,7 @@ namespace VineDock
             side.All.Add(new SetSide.Item {Divider=true});
             side.All.Add(new SetSide.Item {Key="menubar",Name="菜单栏",Glyph="\uE9E9",Keywords="状态 网速 内存 CPU 排列"});
             side.All.Add(new SetSide.Item {Key="controls",Name="控制中心",Glyph="\uE9F5",Keywords="截屏 截图 录屏 热点 快捷按钮"});
-            side.All.Add(new SetSide.Item {Key="dock",Name="程序坞",Glyph="\uE7F4",Keywords="Dock 屏幕 显示器 放大 大小 图标 任务栏 锁定 布局 保存 桌面整理"});
+            side.All.Add(new SetSide.Item {Key="dock",Name="程序坞",Glyph="\uE7F4",Keywords="Dock 屏幕 显示器 放大 大小 图标 任务栏 锁定 布局 保存 桌面整理 显示桌面 返回桌面 最小化"});
             side.All.Add(new SetSide.Item {Key="launchpad",Name="启动台",Glyph="\uE80F",Keywords="排序 显示方式 网格"});
             side.All.Add(new SetSide.Item {Key="island",Name="灵动岛",Glyph="\uE768",Keywords="电量 音量 蓝牙 传输 倒计时 专注 歌词 音乐 日程 提醒 暂存 文件 下载"});
             side.All.Add(new SetSide.Item {Key="widgets",Name="小组件",Glyph="\uECA5",Keywords="时钟 日历 文件夹"});
@@ -3623,6 +3623,7 @@ namespace VineDock
                     }
                     c = NewCard();
                     Toggle(c, "Show Dock", DockForm.ShowDockOn, v => DockForm.Instance.SetDockVisible(v));
+                    Toggle(c, "显示桌面按钮（Win + D）", SetCfg.GetBool(DockForm.DesktopTileKey, true), v => DockForm.Instance.SetDesktopTile(v));
                     Toggle(c, "智能自动隐藏（贴边唤出）", DockForm.AutoHideDock, v => { if (DockForm.Instance != null) DockForm.Instance.SetAutoHide(v); });
                     {
                         int[] ad = { 300, 600, 900, 1200 };

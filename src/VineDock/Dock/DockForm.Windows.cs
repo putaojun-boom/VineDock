@@ -338,148 +338,6 @@ namespace VineDock
         ContextMenuStrip powerMenu;
 
         // ---- system strip: a wide slot inside the fixed dock ----
-        // Layout: memory ring | two rate rows | four quick tiles. Everything is laid out from the
-        // slot rect, so the strip follows dock size, magnification and DPI without extra state.
-        const float SystemStripUnits = 4.35f;
-
-        Item SystemDockItem()
-        {
-            return new Item
-            {
-                Kind = Kind.App,
-                Target = "@system",
-                Section = -1,
-                Label = "系统",
-                Icon = null, // painted by DrawSystemStrip, not from a bitmap
-                Fixed = true,
-                WidthUnits = SystemStripUnits
-            };
-        }
-
-        static void SystemStripLayout(RectangleF r, out RectangleF ring, out RectangleF net, out RectangleF tiles)
-        {
-            float h = r.Height;
-            float d = Math.Max(8f, h - 4f);
-            ring = new RectangleF(r.X + Px(2), r.Y + (h - d) / 2f, d, d);
-            float netW = Math.Max(18f, h * 1.02f);
-            net = new RectangleF(ring.Right + Px(4), r.Y, netW, h);
-            float left = net.Right + Px(4);
-            float top = r.Y + h * 0.11f;
-            tiles = new RectangleF(left, top, Math.Max(8f, r.Right - left - Px(3)), h * 0.78f);
-        }
-
-        void DrawSystemStrip(Graphics g, Item it, RectangleF r)
-        {
-            RectangleF ring, net, tiles;
-            SystemStripLayout(r, out ring, out net, out tiles);
-
-            bool darkInk=Theme.Current=="invisible"?SceneEditor.BrightBottom:Theme.Light;
-            Color stripInk=darkInk?Color.FromArgb(23,41,58):Color.White;
-            Color stripAccent=darkInk?Color.FromArgb(18,100,191):Color.FromArgb(118,205,255);
-            float w = Math.Max(2f, r.Height * 0.085f);
-            float pct = Math.Max(0f, Math.Min(100f, VineWidget.Metrics.RamPercent));
-            using (var track = new Pen(Color.FromArgb(62,stripInk), w)) g.DrawEllipse(track, ring);
-            float sweep = Math.Max(6f, pct * 3.6f);
-            using (var arc = new Pen(Color.FromArgb(238,stripAccent), w))
-            {
-                arc.StartCap = LineCap.Round;
-                arc.EndCap = LineCap.Round;
-                g.DrawArc(arc, ring, -90f, sweep);
-            }
-            using (var f = new Font("Noto Sans SC", Math.Max(6.5f, r.Height * (pct >= 99.5f ? 0.188f : 0.225f)), FontStyle.Regular, GraphicsUnit.Pixel))
-            using (var b = new SolidBrush(Color.FromArgb(242,stripInk)))
-            using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
-            {
-                sf.FormatFlags |= StringFormatFlags.NoWrap;
-                g.DrawString(((int)Math.Round(pct)) + "%", f, b, ring, sf);
-            }
-
-            if(Theme.Current!="invisible") using (var sep = new Pen(Color.FromArgb(52,stripInk), 1f))
-                g.DrawLine(sep, net.X - Px(3), r.Y + r.Height * 0.24f, net.X - Px(3), r.Bottom - r.Height * 0.24f);
-
-            float fs = Math.Max(6f, r.Height * 0.185f);
-            using (var f = new Font("Noto Sans SC", fs, FontStyle.Regular, GraphicsUnit.Pixel))
-            using (var b = new SolidBrush(Color.FromArgb(242,stripInk)))
-            using (var sf = new StringFormat { Trimming = StringTrimming.EllipsisCharacter })
-            {
-                sf.FormatFlags |= StringFormatFlags.NoWrap;
-                var speed = DesktopMeter.Current.Speed;
-                g.DrawString("↑" + VineWidget.Metrics.FormatRate(speed.Tx), f, b,
-                    new RectangleF(net.X, net.Y + net.Height * 0.04f, net.Width + Px(2), net.Height * 0.46f), sf);
-                g.DrawString("↓" + VineWidget.Metrics.FormatRate(speed.Rx), f, b,
-                    new RectangleF(net.X, net.Y + net.Height * 0.5f, net.Width + Px(2), net.Height * 0.46f), sf);
-            }
-
-            bool recording = ScreenCapture.Recording;
-            bool arranging = DesktopIcons.Arranging;
-            bool gaming = GameMode.On;
-            var kinds = new[]
-            {
-                VineWidget.GlyphKind.Camera, VineWidget.GlyphKind.Record,
-                VineWidget.GlyphKind.Widgets, VineWidget.GlyphKind.Gamepad
-            };
-            bool[] lit = { false, recording, arranging, gaming };
-            float cell = tiles.Width / kinds.Length;
-            float sz = Math.Min(cell * 0.66f, tiles.Height * 0.74f);
-            Color accent = stripAccent;
-            for (int i = 0; i < kinds.Length; i++)
-            {
-                var box = new RectangleF(tiles.X + i * cell + (cell - sz) / 2f,
-                    tiles.Y + (tiles.Height - sz) / 2f, sz, sz);
-                Color ink = lit[i] ? accent : Color.FromArgb(238,stripInk);
-                VineWidget.Glyph.Draw(g, kinds[i], box, ink, Math.Max(1.3f, sz * 0.088f));
-            }
-        }
-
-        // Hit-splitting for the strip: ring clears memory, the rate rows are a readout, the four
-        // tiles run screenshot / record / tidy desktop / game mode.
-        void ActivateSystemStrip(Item it, int px, int py)
-        {
-            if (it == null) return;
-            RectangleF ring, net, tiles;
-            SystemStripLayout(it.Rect, out ring, out net, out tiles);
-            if (px <= ring.Right + Px(4))
-            {
-                // Clean in the background and say so above the dock: a click that freed almost nothing
-                // still visibly did something, and the result is obvious even with the menu bar covered.
-                VineWidget.SystemActions.StartClean(delegate(string status)
-                {
-                    try { BeginInvoke((Action)delegate { ShowActionToast(status); }); } catch { }
-                });
-                return;
-            }
-            if (px < tiles.Left) return; // the rate readout is a label, not a button
-            float cell = Math.Max(1f, tiles.Width / 4f);
-            int idx = (int)((px - tiles.X) / cell);
-            if (idx < 0 || idx > 3) return;
-            switch (idx)
-            {
-                case 0: ScreenCapture.Screenshot(); break;
-                case 1: ScreenCapture.ToggleRecord(); RebuildSoon(); break;
-                case 2:
-                    if (DesktopIcons.Arranging || DesktopIcons.Capturing) return;
-                    DesktopIcons.Arrange(delegate(string status) { ShowArrangeResult(status); });
-                    break;
-                case 3: Fullscreen.ToggleGame(); RebuildSoon(); break;
-            }
-        }
-
-        // 3.2.4: right-click on the strip's 整理桌面 tile (tile index 2) must do something.
-        // Before this, OnMouseUp returned early for the whole @system strip, so the only way
-        // to reach 整理方式 was the separate power-button menu — users right-clicking the
-        // 整理桌面 tile itself saw nothing at all.
-        bool SystemStripArrangeHit(Item it, int px, int py)
-        {
-            if (it == null) return false;
-            RectangleF ring, net, tiles;
-            SystemStripLayout(it.Rect, out ring, out net, out tiles);
-            if (px <= ring.Right + Px(4)) return false;
-            if (px < tiles.Left) return false;
-            float cell = Math.Max(1f, tiles.Width / 4f);
-            int idx = (int)((px - tiles.X) / cell);
-            return idx == 2;
-        }
-
         // The tile and the power menu share the same immediate actions.
         void ShowArrangeModeMenu(Item it, int px, int py)
         {
@@ -611,21 +469,24 @@ namespace VineDock
             RebuildSoon();
         }
 
+        Timer toastTimer;
         internal void ShowActionToast(string text)
         {
-            if (string.IsNullOrEmpty(text)) return;
+            if (IsDisposed || string.IsNullOrEmpty(text)) return;
+            if (toastTimer == null)
+            {
+                toastTimer = new Timer { Interval = 2700 };
+                toastTimer.Tick += delegate {
+                    toastTimer.Stop();
+                    stripToast = null;
+                    if (!IsDisposed && IsHandleCreated) Redraw();
+                };
+            }
+            toastTimer.Stop();
             stripToast = text;
             stripToastUntil = DateTime.Now.AddSeconds(2.6);
-            try { Redraw(); } catch { }
-            var hideToast = new Timer { Interval = 2700 };
-            hideToast.Tick += delegate
-            {
-                hideToast.Stop();
-                hideToast.Dispose();
-                stripToast = null;
-                try { Redraw(); } catch { }
-            };
-            hideToast.Start();
+            toastTimer.Start();
+            Redraw();
         }
 
         Bitmap powerTile;
@@ -847,6 +708,7 @@ namespace VineDock
                     });
                 };
 
+                menu.Items.Add(PowerItem("显示桌面 / 恢复窗口    Win + D", delegate { BeginInvoke((Action)ToggleDesktop); }));
                 menu.Items.Add(PowerItem("截图", delegate { try { ScreenCapture.Screenshot(); } catch { } }));
                 menu.Items.Add(PowerItem("录像", delegate { try { ScreenCapture.ToggleRecord(); } catch { } }));
                 menu.Items.Add(new ToolStripSeparator());

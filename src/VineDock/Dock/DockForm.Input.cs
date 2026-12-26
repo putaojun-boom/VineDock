@@ -664,7 +664,7 @@ namespace VineDock
                 // five arrange modes on right-click (the other tiles keep their no-menu behavior).
                 if (index >= 0 && string.Equals(items[index].Target, "@system", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (SystemStripArrangeHit(items[index], e.X, e.Y)) ShowArrangeModeMenu(items[index], e.X, e.Y);
+                    if (StripZoneAt(items[index], e.X, e.Y) == 3) ShowArrangeModeMenu(items[index], e.X, e.Y);
                     return;
                 }
                 if (dotHit) ShowWindowsMenu(items[index], e.Location); else ShowMenu(index >= 0 ? items[index] : null, e.Location);
@@ -674,6 +674,12 @@ namespace VineDock
             else if (e.Button == MouseButtons.Left && index >= 0)
             {
                 Item it = items[index];
+                // System buttons are independent, never deduplicate them as one cold app.
+                if (string.Equals(it.Target, "@system", StringComparison.OrdinalIgnoreCase))
+                {
+                    ActivateSystemStrip(it, e.X, e.Y);
+                    return;
+                }
                 // A double-click must behave like one dock activation. Without this the second
                 // press launches the app a second time (or minimizes the window that just opened).
                 if (!dotHit)
@@ -696,7 +702,6 @@ namespace VineDock
                             if (NativeMethods.IsWindow(h)) { WinUtil.Focus(h); break; }
                     }
                 }
-                else if (string.Equals(it.Target, "@system", StringComparison.OrdinalIgnoreCase)) ActivateSystemStrip(it, e.X, e.Y);
                 else Activate(it);
             }
         }
@@ -1158,6 +1163,7 @@ namespace VineDock
         {
             if (disposing)
             {
+                ReleaseStripResources();
                 Genie.Uninstall();
                 WindowTheme.Uninstall();
                 DockAnchor.Clear();
