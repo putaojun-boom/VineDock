@@ -5,7 +5,7 @@
   <p>基于 C# WinForms 的开源桌面壳，内置程序坞、顶栏、灵动岛与桌面小组件。</p>
 
   <p>
-    <a href="https://github.com/putaojun-boom/VineDock/releases/download/v1.0.11/VineDockSetup-1.0.11.exe"><strong>⬇️ 下载安装包（v1.0.11）</strong></a>
+    <a href="https://github.com/putaojun-boom/VineDock/releases/download/v1.0.15/VineDockSetup-1.0.15.exe"><strong>⬇️ 下载安装包（v1.0.15）</strong></a>
     <br>
     <a href="https://putaojun-boom.github.io/VineDock/">🌐 官网</a>
     ·
@@ -17,7 +17,7 @@
 
 <img src="docs/assets/cover-1011.jpg" alt="VineDock 界面预览" width="100%">
 
-> **找不到安装包？** 点击上面的 **下载安装包（v1.0.11）** 即可直接下载 `VineDockSetup-1.0.11.exe`。也可以打开 [Releases](https://github.com/putaojun-boom/VineDock/releases) → 选择最新版本 → 在 **Assets** 中下载。安装包、卸载器、源码包和 SHA-256 校验清单都在那里。
+> **找不到安装包？** 点击上面的 **下载安装包（v1.0.15）** 即可直接下载 `VineDockSetup-1.0.15.exe`。也可以打开 [Releases](https://github.com/putaojun-boom/VineDock/releases) → 选择最新版本 → 在 **Assets** 中下载。安装包、卸载器、源码包和 SHA-256 校验清单都在那里。
 
 ## 简介
 
@@ -36,10 +36,10 @@ VineDock 是一个为 Windows 11 打造的开源桌面壳，让 Windows 也能�
 
 | 文件 | 说明 |
 | --- | --- |
-| [VineDockSetup-1.0.11.exe](https://github.com/putaojun-boom/VineDock/releases/download/v1.0.11/VineDockSetup-1.0.11.exe) | Windows 安装 / 升级程序（推荐） |
-| [VineUninstall-1.0.11.exe](https://github.com/putaojun-boom/VineDock/releases/download/v1.0.11/VineUninstall-1.0.11.exe) | 独立卸载程序 |
-| [VineDock-1.0.11-source.zip](https://github.com/putaojun-boom/VineDock/releases/download/v1.0.11/VineDock-1.0.11-source.zip) | 完整源代码 |
-| [SHA256SUMS.txt](https://github.com/putaojun-boom/VineDock/releases/download/v1.0.11/SHA256SUMS.txt) | 附件 SHA-256 校验值 |
+| [VineDockSetup-1.0.15.exe](https://github.com/putaojun-boom/VineDock/releases/download/v1.0.15/VineDockSetup-1.0.15.exe) | Windows 安装 / 升级程序（推荐） |
+| [VineUninstall-1.0.15.exe](https://github.com/putaojun-boom/VineDock/releases/download/v1.0.15/VineUninstall-1.0.15.exe) | 独立卸载程序 |
+| [VineDock-1.0.15-source.zip](https://github.com/putaojun-boom/VineDock/releases/download/v1.0.15/VineDock-1.0.15-source.zip) | 完整源代码 |
+| [SHA256SUMS.txt](https://github.com/putaojun-boom/VineDock/releases/download/v1.0.15/SHA256SUMS.txt) | 附件 SHA-256 校验值 |
 
 - **官网**：[https://putaojun-boom.github.io/VineDock/](https://putaojun-boom.github.io/VineDock/)
 - **系统要求**：Windows 11 / Windows 10 x64

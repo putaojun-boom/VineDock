@@ -357,7 +357,7 @@ namespace VineDock
             });
         }
 
-        // Starts the downloaded installer silently with /S /D=<current install dir> and exits VineDock.
+        // Starts the downloaded installer silently with /S /LAUNCH /D=<current install dir> and exits VineDock.
         // Returns false (with a message) when the installer could not be started; the caller stays open.
         public static bool LaunchInstallerAndExit(string installerPath, out string error)
         {
@@ -369,7 +369,7 @@ namespace VineDock
                 string dir = Path.GetDirectoryName(Application.ExecutablePath);
                 if (string.IsNullOrEmpty(dir)) { error = "无法确定当前安装目录。"; return false; }
                 dir = dir.TrimEnd('\\');
-                string arg = "/S /D=" + (dir.IndexOf(' ') >= 0 ? "\"" + dir + "\"" : dir);
+                string arg = "/S /LAUNCH /D=" + (dir.IndexOf(' ') >= 0 ? "\"" + dir + "\"" : dir);
                 Process.Start(new ProcessStartInfo(installerPath, arg)
                 {
                     UseShellExecute = false,

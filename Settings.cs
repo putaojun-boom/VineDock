@@ -3232,7 +3232,7 @@ namespace VineDock
             string notes = CleanNotes(updateRelease.Notes);
             string msg = "发现新版本 " + updateRelease.Version + "（当前版本 " + OnlineUpdate.CurrentVersion() + "）。\n\n" +
                 "更新说明：" + notes + "\n\n" +
-                "点击“确定”立即下载并自动安装：下载完成后 VineDock 会自动退出并在当前安装目录静默安装新版本，安装完成后请手动重新打开 VineDock。";
+                "点击“确定”立即下载并自动安装：下载完成后 VineDock 会自动退出并在当前安装目录静默安装新版本，安装完成后会自动重新启动 VineDock。";
             if (MessageBox.Show(this, msg, "发现新版本 " + updateRelease.Version, MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1) != DialogResult.OK)
             {
                 Program.Log("UPDATE prompt cancelled v=" + updateRelease.Version);
