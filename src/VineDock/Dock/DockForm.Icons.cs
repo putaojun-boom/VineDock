@@ -192,6 +192,12 @@ namespace VineDock
             // Built-in fixed slots have no shell target to resolve; returning null makes the worker drop
             // them instead of caching Logo() under @island/@power/@widgets.
             if (IsManagedIconTarget(it.Target)) return null;
+            if (it.Kind == Kind.App)
+            {
+                Bitmap cust = IconChoice.Custom(it.Target, it.Label);
+                if (cust != null) return Tile(cust);
+            }
+            // An installed icon pack wins when it has a macOS counterpart for this app.
             if (it.Target == UacTarget) { try { return Tile(SystemIcons.Shield.ToBitmap()); } catch { } }
             // Load the built-in feature artwork straight off disk. The shell's icon cache (SHGetFileInfo) keeps
             // handing back the previous picture for a shortcut whose .ico was replaced in place, which is why a
@@ -203,12 +209,6 @@ namespace VineDock
                 Bitmap own = LoadIcoDirect(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, featureIco), IconSource);
                 if (own != null) return Tile(own);
             }
-            if (it.Kind == Kind.App)
-            {
-                Bitmap cust = IconChoice.Custom(it.Target, it.Label);
-                if (cust != null) return Tile(cust);
-            }
-            // An installed icon pack wins when it has a macOS counterpart for this app.
             Bitmap packed = IconPack.ForItem(it.Kind, it.Target, it.Label);
             if (packed != null) return packed;
 

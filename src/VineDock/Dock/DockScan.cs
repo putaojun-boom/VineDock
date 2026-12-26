@@ -199,7 +199,7 @@ namespace VineDock
             Snap s = latest; long v;
             if (s != null && target != null && s.Stamps.TryGetValue(target, out v)) return v;
             if (string.IsNullOrEmpty(target) || target.Length < 3 || target[1] != ':') return 0; // FileStamp is 0 for these anyway
-            return DockForm.FileStamp(target);
+            return 0; // The next background scan will publish the stamp. Never probe a drive on the UI thread.
         }
     }
 
@@ -240,6 +240,7 @@ namespace VineDock
             {
                 if (!pending.TryGetValue(key, out j))
                 {
+                    if(pending.Count>=512)return null;
                     j = new Job { Ui = ui, Key = key, It = it, Disk = disk, Force = force, Epoch = epoch };
                     pending[key] = j; queue.Enqueue(j); Monitor.PulseAll(queue);
                     if (thread == null) { thread = new Thread(Loop); thread.IsBackground = true; thread.Name = "IconWorker"; thread.SetApartmentState(ApartmentState.STA); thread.Start(); }
@@ -295,7 +296,7 @@ namespace VineDock
                 try
                 {
                     if(j.It==null || Build==null)throw new InvalidOperationException("Icon worker not initialized");
-                    string path = j.Disk ? IconDisk.PathFor(j.Key, j.It.Target, j.Epoch) : null;
+                    string path = j.Disk ? IconDisk.PathFor(j.Key+"|"+IconChoice.CacheIdentity(j.It.Target,j.It.Label), j.It.Target, j.Epoch) : null;
                     if (j.Disk && !j.Force) b = IconDisk.TryLoad(path);
                     if (b == null && j.Epoch == Volatile.Read(ref epoch))
                     {
@@ -305,7 +306,7 @@ namespace VineDock
                     }
                 }
                 catch (Exception ex) { Program.Log(ex); }
-                if (sw.ElapsedMilliseconds >= 1000) Program.Log("SLOW icon build (background, dock unaffected) " + sw.ElapsedMilliseconds + " ms " + j.Key);
+                if (sw.ElapsedMilliseconds >= 1000) Program.Log("SLOW icon build (background, dock unaffected) " + sw.ElapsedMilliseconds + " ms");
                 bool stale;
                 lock(queue){
                     stale = j.Epoch != epoch;

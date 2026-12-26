@@ -62,6 +62,13 @@ namespace VineDock
         }
 
         // "custom", "orig", "pack" or null (default = follow the global setting).
+        internal static string CacheIdentity(string target,string label)
+        {
+            var v=Find(target,label);
+            if(v==null)return "";
+            if(v[0]!="custom")return v[0];
+            return v[0]+"|"+v[1]+"|"+DockForm.FileStamp(v[1]);
+        }
         public static string Mode(string target, string label) { var v = Find(target, label); return v == null ? null : v[0]; }
 
 

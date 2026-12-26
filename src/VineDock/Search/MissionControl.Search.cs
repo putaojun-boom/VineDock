@@ -28,6 +28,16 @@ namespace VineDock
             results.Clear();
         }
 
+        static readonly SemaphoreSlim fileWorkers=new SemaphoreSlim(2);
+        private async Task SearchLatest(int seq,string q)
+        {
+            await System.Threading.Tasks.Task.Delay(115).ConfigureAwait(false);
+            if(disposedFlag || seq!=Volatile.Read(ref fileSeq))return;
+            await fileWorkers.WaitAsync().ConfigureAwait(false);
+            try { BuildResults(seq,q); }
+            catch(Exception ex){ Program.Log("File search: "+ex.GetType().Name); }
+            finally { fileWorkers.Release(); }
+        }
         private void RefreshSearch()
         {
             ReleaseSearchIcons(fileTiles);
@@ -35,10 +45,19 @@ namespace VineDock
 			string q = search;
 			if (q.Length > 0 && QuickSearch.Answer(q)==null)
 			{
-				ThreadPool.QueueUserWorkItem(delegate
-				{
-					Thread.Sleep(115);
-                    if(disposedFlag || seq!=System.Threading.Volatile.Read(ref fileSeq))return;
+				var request=SearchLatest(seq,q);
+                if(request.IsFaulted)Program.Log("Search failed");
+			}
+			ApplyFilter();
+			scroll = new Spring(0.0);
+			scrollGoal = 0.0;
+			selected = ((tiles.Count <= 0) ? (-1) : 0);
+			LayoutAll();
+			dirty = true;
+		}
+        void BuildResults(int seq,string q)
+        {
+            if(disposedFlag || seq!=System.Threading.Volatile.Read(ref fileSeq))return;
                     List<Spotlight.Result> source = Spotlight.SearchFiles(q);
 					List<Tile> made = new List<Tile>();
 					foreach (Spotlight.Result item in source.Take(24))
@@ -73,14 +92,6 @@ namespace VineDock
 					{
                         ReleaseSearchIcons(made);
                     }
-				});
-			}
-			ApplyFilter();
-			scroll = new Spring(0.0);
-			scrollGoal = 0.0;
-			selected = ((tiles.Count <= 0) ? (-1) : 0);
-			LayoutAll();
-			dirty = true;
-		}
+        }
     }
 }
