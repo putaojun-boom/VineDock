@@ -237,10 +237,10 @@ namespace VineDock
                     // pointer rather than the row: 清理内存 over the ring, then 截图 / 录像 / 整理桌面 / 游戏模式 / 显示桌面.
                     if (stripZone >= 0)
                     {
-                        RectangleF zring, znet, ztiles;
-                        SystemStripLayout(it.Rect, out zring, out znet, out ztiles);
-                        float zcell = Math.Max(1f, ztiles.Width / TileCount(it));
-                        float zx = stripZone == 0 ? zring.Left + zring.Width / 2f : ztiles.X + (stripZone - 1) * zcell + zcell / 2f;
+                        var rect=ToolBounds(it,it.CompactStrip?(stripZone==6?1:2):stripZone);
+                        float zx=rect.Left+rect.Width/2;
+                        if(kbIndex==labelIndex)using(var focus=new Pen(SystemColors.Highlight,Px(2)))
+                            g.DrawRectangle(focus,Rectangle.Round(rect));
                         string zoneText = StripZoneText();
                         string zoneHint = StripZoneHint();
                         if (zoneHint != null) DrawDockTip(g, zoneText, zoneHint, zx, it.Rect.Top);
@@ -282,8 +282,8 @@ namespace VineDock
             string safeShown = Typography.Safe(shown ?? "");
             string safeHint = string.IsNullOrEmpty(hint) ? null : Typography.Safe(hint);
             Font tipFont = Typography.FontFor(labelFont, safeShown);
-            SizeF size = g.MeasureString(safeShown, tipFont, new SizeF(400, 1000), StringFormat.GenericTypographic);
-            float th = tipFont.GetHeight(g);
+            SizeF size = g.MeasureString(safeShown, tipFont, new SizeF(Math.Max(1,Width-Px(24)-8), 1000), StringFormat.GenericTypographic);
+            float th = Math.Max(size.Height,tipFont.GetHeight(g));
             Font hintFont = null;
             SizeF hintSize = SizeF.Empty;
             float hintH = 0;
@@ -291,13 +291,13 @@ namespace VineDock
             if (safeHint != null)
             {
                 hintFont = new Font(tipFont.FontFamily, Math.Max(8f, tipFont.SizeInPoints * 0.82f), FontStyle.Regular, GraphicsUnit.Point);
-                hintSize = g.MeasureString(safeHint, hintFont, new SizeF(400, 1000), StringFormat.GenericTypographic);
-                hintH = hintFont.GetHeight(g);
+                hintSize = g.MeasureString(safeHint, hintFont, new SizeF(Math.Max(1,Width-Px(24)-8), 1000), StringFormat.GenericTypographic);
+                hintH = Math.Max(hintSize.Height,hintFont.GetHeight(g));
                 gap = Px(1);
             }
             try
             {
-                float w = Math.Max(size.Width, hintSize.Width) + Px(24);
+                float w = Math.Min(Width-8,Math.Max(size.Width, hintSize.Width) + Px(24));
                 float contentH = th + (hintFont == null ? 0 : gap + hintH);
                 float h = Math.Max(Px(28), contentH + Px(6));
                 float x = Math.Max(4, Math.Min(Width - w - 4, cx - w / 2));
@@ -311,14 +311,15 @@ namespace VineDock
                 }
                 // Plain point drawing with no layout rectangle: Graphics.DrawString clips to the rectangle and a
                 // tall CJK line box can disappear inside the 24px pill. Coordinates are centred by hand instead.
+                using(var centerText=new StringFormat{Alignment=StringAlignment.Center})
                 using (var tb = new SolidBrush(tipPalette.Text))
                 {
                     float top = y + (h - contentH) / 2f;
-                    g.DrawString(safeShown, tipFont, tb, x + (w - size.Width) / 2f, top);
+                    g.DrawString(safeShown,tipFont,tb,new RectangleF(x+Px(8),top,w-Px(16),th+2),centerText);
                     if (hintFont != null)
                     {
                         using (var hb = new SolidBrush(Color.FromArgb(185, tipPalette.Text)))
-                            g.DrawString(safeHint, hintFont, hb, x + (w - hintSize.Width) / 2f, top + th + gap);
+                            g.DrawString(safeHint,hintFont,hb,new RectangleF(x+Px(8),top+th+gap,w-Px(16),hintH+2),centerText);
                     }
                 }
             }
@@ -332,8 +333,13 @@ namespace VineDock
         string StripZoneText()
         {
             if (stripToast != null && DateTime.Now < stripToastUntil) return stripToast;
-            switch (stripZone)
+            return ToolName(stripZone);
+        }
+        static string ToolName(int zone)
+        {
+            switch (zone)
             {
+                case 6: return "更多工具";
                 case 0: return VineWidget.SystemActions.Cleaning ? "正在清理…" : "清理内存";
                 case 1: return "截图";
                 case 2: return ScreenCapture.Recording ? "停止录像" : "录像";
@@ -781,7 +787,7 @@ namespace VineDock
                 Rectangle autoScreen = DockScreen.Bounds;
                 bool hotEdge = DockHotEdge(autoScreen,new Point(p.X,p.Y),Px(5));
                 bool insideStrip = ClientRectangle.Contains(local) && local.Y >= Height - (PillHeightConst + BottomMargin + Px(10));
-                bool busySurface = bundleGrid!=null || popup != null || preview != null || dragItem != null || pressItem != null || dropIndex >= 0 || kbIndex >= 0 || stripZone >= 0;
+                bool busySurface = (powerMenu!=null && !powerMenu.IsDisposed && powerMenu.Visible) || bundleGrid!=null || popup != null || preview != null || dragItem != null || pressItem != null || dropIndex >= 0 || kbIndex >= 0 || stripZone >= 0;
                 if (hotEdge || insideStrip || busySurface || hoverIndex >= 0 || labelIndex >= 0)
                 {
                     autoHideSince = DateTime.MinValue;
@@ -877,7 +883,13 @@ namespace VineDock
                     else if (Math.Abs(local.X - center) < hoverPx / 2.0) hover = i;
                 }
             }
-            stripZone = stripHover >= 0 ? StripZoneAt(items[stripHover], local.X, local.Y) : -1;
+            int previousZone=stripZone;
+            if(kbIndex>=0 && items[kbIndex].Target=="@system"){
+                stripHover=kbIndex;
+                hover=-1;
+                stripZone=ZoneFor(items[kbIndex],KeyboardSlot(items[kbIndex]));
+            }
+            else stripZone = stripHover >= 0 ? StripZoneAt(items[stripHover], local.X, local.Y) : -1;
 
             double dt;
             if (wasBusy) dt = vsync.Frame(clock.Next());
@@ -992,7 +1004,7 @@ namespace VineDock
             IntPtr nextFront = Win32.GetForegroundWindow();
             bool focusChanged = nextFront != activeWindow;
             activeWindow = nextFront;
-            if (busy || hoverChanged || focusChanged || lastLabel!=labelIndex) Redraw();
+            if (previousZone!=stripZone || busy || hoverChanged || focusChanged || lastLabel!=labelIndex) Redraw();
             if (away && hideSpring.Value >= 0.999)
             {
                 // A managed fullscreen window (Ctrl+Alt+F) is borderless and already owns every pixel.
@@ -1073,6 +1085,7 @@ namespace VineDock
         }
         float[] Row(bool scaled, out float total)
         {
+            FitSystemTools();
             int count = items.Count;
             var xs = scaled ? scaledOffsets : baseOffsets;
             if (xs == null || xs.Length != count)

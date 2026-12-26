@@ -1125,7 +1125,7 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
         // Dock slot width in icon units. 1 is a normal square icon; the system strip is a wider
         // slot that holds a ring, two rate rows and four tiles side by side.
         public float WidthUnits = 1f;
-        public bool HasDesktopTile;
+        public bool HasDesktopTile, CompactStrip;
 
         public double Scale { get { return ScaleSpring.Value; } }
         public bool Bouncing { get { return BounceHeight > 0.01 || BounceVelocity > 0.01; } }
@@ -1685,7 +1685,21 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
         [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hWnd, int id, uint mods, uint vk);
         [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hWnd, int id);
         const int HK_TOGGLE = 0xDC01, HK_LEFT = 0xDC02, HK_RIGHT = 0xDC03, HK_ENTER = 0xDC04, HK_ESC = 0xDC05, HK_HOME = 0xDC06, HK_END = 0xDC07, HK_MENU = 0xDC08;
-        int kbIndex = -1;
+        int kbIndex = -1, kbSlot;
+        const int HK_SPACE=0xDC0A,HK_TAB=0xDC0B,HK_BACKTAB=0xDC0C,HK_CONTEXT=0xDC0D;
+        static int FirstSlot(Item it) { return it.CompactStrip?1:0; }
+        static int LastSlot(Item it) { return it.Target=="@system"?TileCount(it):0; }
+        int KeyboardSlot(Item it) { return Math.Max(FirstSlot(it),Math.Min(kbSlot,LastSlot(it))); }
+        int ChildIndex(int index){
+            int total=0;
+            for(int i=0;i<index && i<items.Count;i++)total+=1+LastSlot(items[i])-FirstSlot(items[i]);
+            return total;
+        }
+        void AnnounceFocus(){
+            if(kbIndex<0 || kbIndex>=items.Count)return;
+            Item it=items[kbIndex];
+            AccessibilityNotifyClients(AccessibleEvents.Focus,ChildIndex(kbIndex)+KeyboardSlot(it)-FirstSlot(it));
+        }
         Point kbCursor;
 
         // Ctrl+Alt+Shift+D puts the keyboard on the dock: Left/Right/Home/End move, Enter opens, Menu key opens the context menu, Esc leaves.
@@ -1710,13 +1724,17 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
             Point lp = PointToClient(kbCursor);
             int at = IndexAt(lp.X, lp.Y);
             kbIndex = at >= 0 ? at : 0;
+            kbSlot=FirstSlot(items[kbIndex]);
+            if(items[kbIndex].Target=="@system")
+                for(int i=kbSlot;i<=LastSlot(items[kbIndex]);i++)if(ToolBounds(items[kbIndex],i).Contains(lp))kbSlot=i;
+            AnnounceFocus();
             // A cursor parked off every icon (in a gap, on the tray strip) is the one case worth a trace:
             // it falls back to the first icon, and these coordinates are what explain the fallback.
             if (at < 0) Program.Log("KB enter missed cur=" + kbCursor.X + "," + kbCursor.Y + " client=" + lp.X + "," + lp.Y
                 + " n=" + items.Count + " sc=" + Sc);
-            uint[] keys = { 0x25, 0x27, 0x0D, 0x1B, 0x24, 0x23, 0x5D };
-            int[] ids = { HK_LEFT, HK_RIGHT, HK_ENTER, HK_ESC, HK_HOME, HK_END, HK_MENU };
-            for (int i = 0; i < keys.Length; i++) try { RegisterHotKey(Handle, ids[i], 0x4000, keys[i]); } catch { }
+            uint[] keys = { 0x25, 0x27, 0x0D, 0x1B, 0x24, 0x23, 0x5D, 0x20, 0x09, 0x09, 0x79 };
+            int[] ids = { HK_LEFT, HK_RIGHT, HK_ENTER, HK_ESC, HK_HOME, HK_END, HK_MENU, HK_SPACE, HK_TAB, HK_BACKTAB, HK_CONTEXT };
+            for (int i = 0; i < keys.Length; i++) try { RegisterHotKey(Handle, ids[i], ids[i]==HK_BACKTAB || ids[i]==HK_CONTEXT?0x4004u:0x4000u, keys[i]); } catch { }
             if (!animTimer.Enabled) animTimer.Start();
             animTimer.Interval = 16;
         }
@@ -1725,26 +1743,40 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
         {
             if (kbIndex < 0) return;
             kbIndex = -1;
-            foreach (int id in new[] { HK_LEFT, HK_RIGHT, HK_ENTER, HK_ESC, HK_HOME, HK_END, HK_MENU }) try { UnregisterHotKey(Handle, id); } catch { }
+            foreach (int id in new[] { HK_LEFT, HK_RIGHT, HK_ENTER, HK_ESC, HK_HOME, HK_END, HK_MENU, HK_SPACE, HK_TAB, HK_BACKTAB, HK_CONTEXT }) try { UnregisterHotKey(Handle, id); } catch { }
         }
 
         void KbKey(int id)
         {
             int n = items.Count;
-            if (kbIndex < 0 || n == 0) return;
+            if (kbIndex < 0 || kbIndex>=n) { KbExit();return; }
             NativeMethods.POINT p; NativeMethods.GetCursorPos(out p); kbCursor = new Point(p.X, p.Y);
-            if (id == HK_LEFT) kbIndex = (kbIndex + n - 1) % n;
-            else if (id == HK_RIGHT) kbIndex = (kbIndex + 1) % n;
-            else if (id == HK_HOME) kbIndex = 0;
-            else if (id == HK_END) kbIndex = n - 1;
+            Item selected=items[kbIndex];
+            kbSlot=KeyboardSlot(selected);
+            if(id==HK_LEFT || id==HK_BACKTAB){
+                if(--kbSlot<FirstSlot(selected)){kbIndex=(kbIndex+n-1)%n;kbSlot=LastSlot(items[kbIndex]);}
+            }
+            else if(id==HK_RIGHT || id==HK_TAB){
+                if(++kbSlot>LastSlot(selected)){kbIndex=(kbIndex+1)%n;kbSlot=FirstSlot(items[kbIndex]);}
+            }
+            else if(id==HK_HOME){kbIndex=0;kbSlot=FirstSlot(items[0]);}
+            else if(id==HK_END){kbIndex=n-1;kbSlot=LastSlot(items[n-1]);}
             else if (id == HK_ESC) KbExit();
-            else if (id == HK_ENTER) { Item it = items[Math.Min(kbIndex, n - 1)]; KbExit(); Activate(it); }
-            else if (id == HK_MENU)
+            else if(id==HK_ENTER || id==HK_SPACE){
+                KbExit();
+                if(selected.Target=="@system")ActivateTool(selected,ZoneFor(selected,kbSlot));
+                else Activate(selected);
+            }
+            else if (id == HK_MENU || id==HK_CONTEXT)
             {
                 Item it = items[Math.Min(kbIndex, n - 1)];
                 KbExit();
-                ShowMenu(it, new Point((int)(it.Rect.Left + it.Rect.Width / 2), (int)it.Rect.Top));
+                if(it.Target=="@system"){
+                    if(ZoneFor(it,kbSlot)==3)ShowArrangeModeMenu(it,(int)it.Rect.Left,(int)it.Rect.Top);
+                    else ShowToolMenu(it);
+                }else ShowMenu(it, new Point((int)(it.Rect.Left + it.Rect.Width / 2), (int)it.Rect.Top));
             }
+            AnnounceFocus();
             if (!animTimer.Enabled) animTimer.Start();
             animTimer.Interval = 16;
         }
@@ -1782,14 +1814,27 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
             public DockAccessible(DockForm d) : base(d) { dock = d; }
             public override string Name { get { return "Dock"; } set { } }
             public override AccessibleRole Role { get { return AccessibleRole.ToolBar; } }
-            public override int GetChildCount() { return dock.items.Count; }
-            public override AccessibleObject GetChild(int i) { return i >= 0 && i < dock.items.Count ? new ItemAccessible(this, dock, i) : null; }
+            public override int GetChildCount() { return dock.ChildIndex(dock.items.Count); }
+            public override AccessibleObject GetChild(int i) {
+                for(int k=0;i>=0 && k<dock.items.Count;k++){
+                    Item it=dock.items[k];
+                    int n=LastSlot(it)-FirstSlot(it)+1;
+                    if(i<n)return new ItemAccessible(this,dock,k,FirstSlot(it)+i);
+                    i-=n;
+                }
+                return null;
+            }
+            public override AccessibleObject GetFocused(){
+                int i=dock.kbIndex;
+                return i<0 || i>=dock.items.Count?null:new ItemAccessible(this,dock,i,dock.KeyboardSlot(dock.items[i]));
+            }
         }
 
         sealed class ItemAccessible : AccessibleObject
         {
             readonly DockAccessible parent; readonly DockForm dock; readonly int index;
-            public ItemAccessible(DockAccessible p, DockForm d, int i) { parent = p; dock = d; index = i; }
+            readonly int slot;
+            public ItemAccessible(DockAccessible p, DockForm d, int i,int s) { slot=s;parent = p; dock = d; index = i; }
             Item It { get { return index < dock.items.Count ? dock.items[index] : null; } }
             public override string Name
             {
@@ -1797,6 +1842,7 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
                 {
                     Item it = It;
                     if (it == null) return "";
+                    if(it.Target=="@system")return ToolName(ZoneFor(it,slot));
                     string n = ItemNames.Display(it.Target, it.Label);
                     int wc = LiveWindowCount(it);
                     if (wc > 0) n += "，运行中，" + wc + " 个窗口";
@@ -1808,14 +1854,24 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
             }
             public override AccessibleRole Role { get { return AccessibleRole.PushButton; } }
             public override AccessibleObject Parent { get { return parent; } }
-            public override string DefaultAction { get { return "Open"; } }
-            public override void DoDefaultAction() { Item it = It; if (it != null) dock.BeginInvoke(new Action(() => dock.Activate(it))); }
+            public override string DefaultAction { get { return "执行"; } }
+            public override AccessibleStates State {get{
+                if(It==null)return AccessibleStates.Unavailable;
+                var state=AccessibleStates.Focusable;
+                if(index==dock.kbIndex && dock.KeyboardSlot(It)==slot)state|=AccessibleStates.Focused;
+                if(It.Target=="@system" && ZoneFor(It,slot)==2 && ScreenCapture.Recording)state|=AccessibleStates.Pressed;
+                return state;
+            }}
+            public override void DoDefaultAction() { Item it = It; if (it != null) dock.BeginInvoke((Action)delegate {
+                if(It!=it || slot<FirstSlot(it) || slot>LastSlot(it))return;
+                if(it.Target=="@system")dock.ActivateTool(it,ZoneFor(it,slot));else dock.Activate(it);
+            }); }
             public override Rectangle Bounds
             {
                 get
                 {
                     Item it = It; if (it == null) return Rectangle.Empty;
-                    RectangleF r = it.Rect;
+                    RectangleF r = it.Target=="@system"?ToolBounds(it,slot):it.Rect;
                     Point tl = dock.PointToScreen(new Point((int)r.Left, (int)r.Top));
                     return new Rectangle(tl.X, tl.Y, (int)r.Width, (int)r.Height);
                 }

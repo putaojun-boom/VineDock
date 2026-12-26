@@ -665,6 +665,7 @@ namespace VineDock
                 if (index >= 0 && string.Equals(items[index].Target, "@system", StringComparison.OrdinalIgnoreCase))
                 {
                     if (StripZoneAt(items[index], e.X, e.Y) == 3) ShowArrangeModeMenu(items[index], e.X, e.Y);
+                    else ShowToolMenu(items[index]);
                     return;
                 }
                 if (dotHit) ShowWindowsMenu(items[index], e.Location); else ShowMenu(index >= 0 ? items[index] : null, e.Location);

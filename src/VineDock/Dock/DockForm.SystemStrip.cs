@@ -16,8 +16,38 @@ namespace VineDock
             VineWidget.GlyphKind.Widgets, VineWidget.GlyphKind.Gamepad,
             VineWidget.GlyphKind.Desktop
         };
-        internal static int TileCount(Item item) { return StripGlyphs.Length - (item.HasDesktopTile ? 0 : 1); }
+        internal static int TileCount(Item item) { return item.CompactStrip ? (item.HasDesktopTile ? 2 : 1) : StripGlyphs.Length - (item.HasDesktopTile ? 0 : 1); }
         internal static float StripUnits(bool desktop) { return desktop ? 4.93f : 4.35f; }
+
+        internal static int ZoneFor(Item item,int slot)
+        {
+            return item.CompactStrip && slot==1 ? 6 : item.CompactStrip && slot==2 ? 5 : slot;
+        }
+
+        // Decide using the unscaled row and the whole screen, never the animated window width.
+        void FitSystemTools()
+        {
+            if(items.Count==0 || items[0].Target!="@system")return;
+            var strip=items[0];
+            float full=StripUnits(strip.HasDesktopTile);
+            float width=BasePx*full+2*PadX+4;
+            for(int i=1;i<items.Count;i++)width+=BasePx*items[i].WidthUnits+Gap+(items[i].SepBefore?GroupGap:0);
+            float room=DockScreen.Bounds.Width;
+            bool compact=room<Px(940) || width>room || BasePx<Px(36);
+            if(strip.CompactStrip!=compact)kbSlot=0;
+            strip.CompactStrip=compact;
+            strip.WidthUnits=compact?TileCount(strip)*Math.Max(.92f,Px(34)/(float)BasePx):full;
+        }
+
+        internal static RectangleF ToolBounds(Item it,int slot)
+        {
+            RectangleF ring,net,tiles;
+            if(it.CompactStrip)tiles=ring=it.Rect;
+            else SystemStripLayout(it.Rect,out ring,out net,out tiles);
+            if(slot==0)return ring;
+            float cell=tiles.Width/TileCount(it);
+            return new RectangleF(tiles.X+(slot-1)*cell,it.Rect.Y,cell,it.Rect.Height);
+        }
 
         internal void SetDesktopTile(bool on)
         {
@@ -59,6 +89,7 @@ namespace VineDock
         internal static int StripZoneAt(Item it, float x, float y)
         {
             if (it == null || !it.Rect.Contains(x, y)) return -1;
+            if(it.CompactStrip)return ZoneFor(it,Math.Min(TileCount(it),1+(int)((x-it.Rect.X)*TileCount(it)/it.Rect.Width)));
             RectangleF ring, net, tiles;
             SystemStripLayout(it.Rect, out ring, out net, out tiles);
             if (x <= ring.Right + Px(4)) return 0;
@@ -96,6 +127,8 @@ namespace VineDock
             bool darkInk=Theme.Current=="invisible"?SceneEditor.BrightBottom:Theme.Light;
             Color stripInk=darkInk?Color.FromArgb(23,41,58):Color.White;
             Color stripAccent=darkInk?Color.FromArgb(18,100,191):Color.FromArgb(118,205,255);
+            if(it.CompactStrip)tiles=r;
+            else {
             float w = Math.Max(2f, r.Height * 0.085f);
             float pct = Math.Max(0f, Math.Min(100f, VineWidget.Metrics.RamPercent));
             using (var track = new Pen(Color.FromArgb(62,stripInk), w)) g.DrawEllipse(track, ring);
@@ -132,6 +165,7 @@ namespace VineDock
                     new RectangleF(net.X, net.Y + net.Height * 0.5f, net.Width + Px(2), net.Height * 0.46f), sf);
             }
 
+            }
             int count = TileCount(it);
             float cell = tiles.Width / count;
             float sz = Math.Min(cell * 0.66f, tiles.Height * 0.74f);
@@ -140,15 +174,46 @@ namespace VineDock
             {
                 var box = new RectangleF(tiles.X + i * cell + (cell - sz) / 2f,
                     tiles.Y + (tiles.Height - sz) / 2f, sz, sz);
+                int zone=ZoneFor(it,i+1);
+                if(zone==6){
+                    float dot=Math.Max(2,sz*.16f);
+                    using(var brush=new SolidBrush(stripInk))
+                        for(int n=-1;n<=1;n++)g.FillEllipse(brush,box.X+sz*.5f+n*dot*2-dot/2,box.Y+sz*.5f-dot/2,dot,dot);
+                    continue;
+                }
                 bool lit = (i == 1 && ScreenCapture.Recording) || (i == 2 && DesktopIcons.Arranging) || (i == 3 && GameMode.On);
                 Color ink = lit ? accent : Color.FromArgb(238,stripInk);
-                VineWidget.Glyph.Draw(g, StripGlyphs[i], box, ink, Math.Max(1.3f, sz * 0.088f));
+                VineWidget.Glyph.Draw(g, StripGlyphs[zone-1], box, ink, Math.Max(1.3f, sz * 0.088f));
             }
         }
 
         void ActivateSystemStrip(Item it, int px, int py)
         {
-            int zone = StripZoneAt(it, px, py);
+            ActivateTool(it,StripZoneAt(it, px, py));
+        }
+
+        void ShowToolMenu(Item it)
+        {
+            if(powerMenu!=null)powerMenu.Dispose();
+            var menu=powerMenu=new ContextMenuStrip {ShowImageMargin=false,Font=Typography.Text(10f)};
+            for(int i=0;i<=(it.HasDesktopTile?5:4);i++){
+                int action=i;
+                menu.Items.Add(ToolName(action),null,delegate { ActivateTool(it,action); });
+            }
+            var modes=new ToolStripMenuItem("选择整理方式");
+            PopulateArrangeModes(menu,modes.DropDownItems,ShowArrangeResult,this);
+            menu.Items.Add(modes);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("设置…",null,delegate {SettingsForm.ShowSettings();});
+            menu.Items.Add("电源菜单…",null,delegate {BeginInvoke((Action)delegate {ShowPowerMenu(it);});});
+            menu.Closed+=delegate {powerMenuClosedAt=DateTime.Now; StopPowerMenuWatch();};
+            menu.Show(this,new Point((int)it.Rect.Left,(int)it.Rect.Top-Px(5)),ToolStripDropDownDirection.AboveRight);
+            StartPowerMenuWatch();
+        }
+
+        void ActivateTool(Item it,int zone)
+        {
+            if(zone==6){ShowToolMenu(it);return;}
             if (zone == 0)
             {
                 // Clean in the background and say so above the dock: a click that freed almost nothing
