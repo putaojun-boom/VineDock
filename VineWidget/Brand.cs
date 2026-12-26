@@ -6,12 +6,12 @@ namespace VineWidget
     {
         public const string Name = "VineWidget";
         public const string Slug = "VineWidget";
-        public const string Version = "1.0.7";
+        public const string Version = "1.0.10";
         public const string Author = "VineWidget";
         public const string Tagline = "桌面小组件，安静地待在壁纸上";
         public const string DataFolder = "VineDock";
 
-        // Inside VineDock the assembly version is the product version (1.0.7);
+        // Inside VineDock the assembly version is the product version (1.0.10);
         // the standalone preview fallback is kept on the same product version.
         public static string DisplayVersion
         {
