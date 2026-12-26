@@ -84,6 +84,7 @@ namespace VineDock
         // survives switching to any other style and back.
         internal sealed class CustomLayout
         {
+            internal DesktopMap.Snapshot Map;
             public string[] Names;
             public Point[] Points;
             public int Width;
@@ -134,7 +135,7 @@ namespace VineDock
             } catch(Exception ex){VineWidget.Config.Log("Icon mode save failed "+ex.GetType().Name);return false;}
         }
 
-        sealed class LayoutError : Exception {internal LayoutError(string text):base(text){}}
+        internal sealed class LayoutError : Exception {internal LayoutError(string text):base(text){}}
         internal static CustomLayout LoadSavedLayout()
         {
             SetCfg.ForgetMemo();
@@ -144,6 +145,7 @@ namespace VineDock
             var layout=DecodeCustomLayout(raw);
             if(layout==null || layout.Width<1 || layout.Height<1)
                 throw new LayoutError("无法读取已保存的布局，未改动桌面");
+            layout.Map=DesktopMap.Decode(raw,SetCfg.Get(DesktopMap.Key),layout.Names.Length);
             return layout;
         }
         internal static string RestoreLabel(){
@@ -252,6 +254,7 @@ namespace VineDock
             QueueArrange(mode,true,done);
         }
 
+        static string restoreSummary;
         static void QueueArrange(string mode, bool remember, Action<string> done)
         {
             if (Arranging || Capturing) { if (done != null) done("正在处理桌面图标，请稍候"); return; }
@@ -268,7 +271,7 @@ namespace VineDock
                     int count = ArrangeNow(mode);
                     if (count <= 0) result = "桌面上没有图标";
                     else if (mode == "center") result = "已整理 " + count + " 个图标";
-                    else if (mode == "custom") result = "已恢复自定义布局，已核对 " + count + " 个图标";
+                    else if (mode == "custom") result = restoreSummary;
                     else result = "已按“" + ModeLabel(mode) + "”整理 " + count + " 个图标";
                     // Only commit a choice that was actually applied. Reselecting a
                     // mode must still run ArrangeNow, even if the preference is unchanged.
@@ -452,7 +455,7 @@ namespace VineDock
             ReadCustomInputs(l,count,out check,out checkNames);
             if(!SameLayout(snapshot,snapshotPoints,checkNames,check))
                 throw new LayoutError("图标仍在移动，请稍后再保存");
-            SaveCustomSnapshot(snapshot,snapshotPoints,captureView.Right-captureView.Left,captureView.Bottom-captureView.Top,true,permit);
+            SaveCustomSnapshot(snapshot,snapshotPoints,captureView.Right-captureView.Left,captureView.Bottom-captureView.Top,true,permit,DesktopMap.Displays(captureView.Left,captureView.Top));
             LastAutoArrange = IsAutoArrange(l);
             LastArrangeInfo = "capture count=" + count + " autoArrange=" + (LastAutoArrange ? 1 : 0);
             try { VineWidget.Config.Log("CaptureCustom " + LastArrangeInfo); } catch { }
@@ -509,15 +512,12 @@ namespace VineDock
                 string[] names;
                 ReadCustomInputs(l,count,out current,out names);
                 ValidateSnapshotNames(names);
-                var known=new HashSet<string>(savedLayout.Names,StringComparer.Ordinal);
-                if(!Array.Exists(names,n=>known.Contains(n)))
-                    throw new LayoutError("没有匹配的图标，未改动桌面");
-                bool capture;CustomLayout snapshot;
-                Point[] customTargets=ResolveCustomPositions(current,names,savedLayout,view.Right-view.Left,view.Bottom-view.Top,out capture,out snapshot);
-                if(capture || customTargets==null || snapshot==null || customTargets.Length!=count)
-                    throw new LayoutError("布局不可用，未改动桌面");
-                LastArrangeInfo+=" custom=restore v3";
-                return ApplyAndVerify(l,names,current,customTargets,true);
+                int dx,dy;
+                GridSpacing(out dx,out dy);
+                var keys=DesktopPositioner.Identities(current);
+                var targets=DesktopMap.Resolve(savedLayout,savedLayout.Map,DesktopMap.Displays(view.Left,view.Top),
+                    current,names,keys,view.Right-view.Left,view.Bottom-view.Top,dx,dy,out restoreSummary);
+                return ApplyAndVerify(l,names,current,targets,true,false,keys);
             }
             Rectangle work=Screen.PrimaryScreen.WorkingArea;
             int left=work.Left,right=work.Right;
@@ -575,14 +575,15 @@ namespace VineDock
             return ApplyAndVerify(l,labels,prior,written,false);
         }
 
-        static int ApplyAndVerify(IntPtr l,string[] names,Point[] current,Point[] targets,bool custom,bool undo = false)
+        static int ApplyAndVerify(IntPtr l,string[] names,Point[] current,Point[] targets,bool custom,bool undo = false,string[] keys=null)
         {
             int count=names.Length;
             if((int)SendMessage(l,LVM_GETITEMCOUNT,IntPtr.Zero,IntPtr.Zero)!=count)
                 throw new LayoutError("桌面发生变化，请重试");
             if(new HashSet<Point>(targets).Count!=count)
                 throw new LayoutError("目标位置有重叠，请检查桌面分辨率");
-            bool moved = !SameLayout(names,targets,names,current);
+            bool verifyIds=keys!=null && Array.TrueForAll(keys,k=>!string.IsNullOrEmpty(k));
+            bool moved = !SameLayout(names,targets,names,current) || (verifyIds && !SameLayout(keys,targets,keys,current));
             if(moved){
                 try
                 {
@@ -604,6 +605,7 @@ namespace VineDock
                 Point[] actual;string[] actualNames;
                 ReadCustomInputs(l,count,out actual,out actualNames);
                 if(!SameLayout(names,targets,actualNames,actual))continue;
+                if(verifyIds && !SameLayout(keys,targets,DesktopPositioner.Identities(actual),actual))continue;
                 LastArrangeInfo+=" verified="+count;
                 try { VineWidget.Config.Log("ArrangeNow "+LastArrangeInfo); } catch { }
                 if(moved && !undo) RememberArrangeUndo(names,current);
@@ -755,125 +757,6 @@ namespace VineDock
 // every name occurrence is mapped to its saved coordinate; new icons are placed into free
 // grid cells without disturbing saved icons; removed icons leave the snapshot untouched;
 // a changed canvas scales positions proportionally (same canvas keeps exact coordinates).
-        internal static Point[] ResolveCustomPositions(Point[] positions, string[] names, CustomLayout saved, int viewWidth, int viewHeight, out bool capture, out CustomLayout snapshot)
-        {
-            int n = positions == null ? 0 : positions.Length;
-            capture = false;
-            snapshot = null;
-            if (n <= 0) return null;
-            int width = Math.Max(1, viewWidth);
-            int height = Math.Max(1, viewHeight);
-            string[] safeNames = new string[n];
-            for (int i = 0; i < n; i++)
-                safeNames[i] = names != null && i < names.Length && names[i] != null ? names[i] : "";
-            if (saved == null || saved.Names == null || saved.Points == null ||
-                saved.Names.Length == 0 || saved.Names.Length != saved.Points.Length)
-            {
-                int[] visual = SortByVisualPosition(positions, 24);
-                snapshot = new CustomLayout { Names = new string[n], Points = new Point[n], Width = width, Height = height };
-                Point[] captured = new Point[n];
-                for (int slot = 0; slot < n; slot++)
-                {
-                    int idx = visual[slot];
-                    snapshot.Names[slot] = safeNames[idx];
-                    Point point = ClampCustomPoint(positions[idx], width, height);
-                    snapshot.Points[slot] = point;
-                    captured[idx] = point;
-                }
-                capture = true;
-                return captured;
-            }
-            snapshot = saved;
-            Point[] targets = new Point[n];
-            bool[] assigned = new bool[n];
-            int[] visualOrder = SortByVisualPosition(positions, 24);
-            Dictionary<string, Queue<int>> pools = new Dictionary<string, Queue<int>>(StringComparer.Ordinal);
-            for (int k = 0; k < visualOrder.Length; k++)
-            {
-                int idx = visualOrder[k];
-                string key = safeNames[idx];
-                Queue<int> q;
-                if (!pools.TryGetValue(key, out q)) { q = new Queue<int>(); pools[key] = q; }
-                q.Enqueue(idx);
-            }
-            float scaleX = saved.Width > 0 ? width / (float)saved.Width : 1f;
-            float scaleY = saved.Height > 0 ? height / (float)saved.Height : 1f;
-            bool scaled = saved.Width > 0 && saved.Height > 0 && (width != saved.Width || height != saved.Height);
-            for (int slot = 0; slot < saved.Names.Length; slot++)
-            {
-                string key = saved.Names[slot] ?? "";
-                Queue<int> q;
-                if (!pools.TryGetValue(key, out q)) continue;
-                int idx = -1;
-                while (q.Count > 0)
-                {
-                    int candidate = q.Dequeue();
-                    if (!assigned[candidate]) { idx = candidate; break; }
-                }
-                if (idx < 0) continue;
-                assigned[idx] = true;
-                Point point = saved.Points[slot];
-                if (scaled)
-                    point = new Point((int)Math.Round(point.X * scaleX), (int)Math.Round(point.Y * scaleY));
-                targets[idx] = ClampCustomPoint(point, width, height);
-            }
-            List<Point> occupied = new List<Point>();
-            for (int i = 0; i < n; i++) if (assigned[i]) occupied.Add(targets[i]);
-            int spacingX, spacingY;
-            GridSpacing(out spacingX, out spacingY);
-            for (int k = 0; k < visualOrder.Length; k++)
-            {
-                int idx = visualOrder[k];
-                if (assigned[idx]) continue;
-                Point free = NextFreeCustomPoint(occupied, width, height, spacingX, spacingY);
-                targets[idx] = free;
-                occupied.Add(free);
-                assigned[idx] = true;
-            }
-            return targets;
-        }
-
-        static Point ClampCustomPoint(Point point, int width, int height)
-        {
-            int maxX = Math.Max(0, width - 1);
-            int maxY = Math.Max(0, height - 1);
-            return new Point(Math.Max(0, Math.Min(maxX, point.X)), Math.Max(0, Math.Min(maxY, point.Y)));
-        }
-
-        static Point NextFreeCustomPoint(List<Point> occupied, int width, int height, int spacingX, int spacingY)
-        {
-            int stepX = Math.Max(48, spacingX);
-            int stepY = Math.Max(48, spacingY);
-            int maxX = Math.Max(0, width - stepX);
-            int maxY = Math.Max(0, height - stepY);
-            int cols = maxX / stepX + 2;
-            int rows = maxY / stepY + 2;
-            for (int r = 0; r < rows; r++)
-            {
-                for (int c = 0; c < cols; c++)
-                {
-                    Point candidate = new Point(Math.Min(maxX, c * stepX), Math.Min(maxY, r * stepY));
-                    bool clash = false;
-                    for (int i = 0; i < occupied.Count; i++)
-                    {
-                        if (Math.Abs(occupied[i].X - candidate.X) < stepX * 0.75f &&
-                            Math.Abs(occupied[i].Y - candidate.Y) < stepY * 0.75f)
-                        {
-                            clash = true;
-                            break;
-                        }
-                    }
-                    if (!clash) return candidate;
-                }
-            }
-            if (occupied.Count > 0)
-            {
-                Point last = occupied[occupied.Count - 1];
-                return new Point(Math.Min(maxX, Math.Max(0, last.X + stepX)), Math.Min(maxY, Math.Max(0, last.Y)));
-            }
-            return new Point(0, 0);
-        }
-
         internal static string EncodeCustomLayout(string[] names, Point[] points, int width, int height)
         {
             if (names == null || points == null || names.Length != points.Length) return null;
@@ -968,12 +851,13 @@ namespace VineDock
         // One atomic config save (v3 exact layout + v2 names mirror + optionally custom mode) under a
         // cross-process mutex, so the dock and the settings window cannot interleave a half-written
         // custom state.
-        static void SaveCustomSnapshot(string[] names,Point[] points,int width,int height,bool selectCustomMode,SavePermit permit)
+        static void SaveCustomSnapshot(string[] names,Point[] points,int width,int height,bool selectCustomMode,SavePermit permit,DesktopMap.Area[] screens)
         {
             ValidateSnapshotNames(names);
             string raw=EncodeCustomLayout(names,points,width,height);
             if(width<1 || height<1 || DecodeCustomLayout(raw)==null)
                 throw new LayoutError("图标数据不完整，未保存");
+            var map=DesktopMap.Encode(raw,screens,points,DesktopPositioner.Identities(points));
             var unique=new HashSet<Point>(points);
             if(unique.Count!=points.Length)throw new LayoutError("有图标位置重叠，请分开后再保存");
             using(var mutex=new Mutex(false,@"Local\VineDock.DesktopArrange")){
@@ -983,11 +867,11 @@ namespace VineDock
                     if(!locked)throw new LayoutError("布局正被占用，请稍后再保存");
                     if(permit==null)throw new LayoutError("自定义布局已锁定");
                 permit.Use();
-                var values=new Dictionary<string,string>{{CustomLayoutKey,raw},{CustomOrderKey,EncodeCustomNames(names)}};
+                var values=new Dictionary<string,string>{{CustomLayoutKey,raw},{DesktopMap.Key,map},{CustomOrderKey,EncodeCustomNames(names)}};
                     if(selectCustomMode)values[ArrangeModeKey]="custom";
                     SetCfg.StoreOptions(values);
                     var check=LoadSavedLayout();
-                    if(check.Width!=width || check.Height!=height || !SameLayout(names,points,check.Names,check.Points) ||
+                    if(check.Map==null || check.Width!=width || check.Height!=height || !SameLayout(names,points,check.Names,check.Points) ||
                         (selectCustomMode && SelectedMode!="custom"))
                         throw new LayoutError("布局写入后核对失败，请重试");
                 }finally{if(locked)mutex.ReleaseMutex();}

@@ -51,6 +51,32 @@ namespace VineDock {
 
         internal static void Position(Point[] current,Point[] target)
         {
+            Visit(current,target,null);
+        }
+
+        internal static string[] Identities(Point[] current)
+        {
+            var keys=new string[current.Length];
+            Visit(current,null,keys);
+            return keys;
+        }
+
+        [DllImport("shell32.dll")]
+        static extern int SHGetNameFromIDList(IntPtr item,uint format,out IntPtr path);
+
+        static string Identity(IntPtr pidl)
+        {
+            IntPtr text=IntPtr.Zero;
+            try {
+                // The desktop folder is the shell namespace root. Its children are absolute PIDLs.
+                if(SHGetNameFromIDList(pidl,0x80028000,out text)!=0 || text==IntPtr.Zero)return "";
+                return DesktopMap.Identity(Marshal.PtrToStringUni(text));
+            } catch { return ""; }
+            finally { if(text!=IntPtr.Zero)Marshal.FreeCoTaskMem(text); }
+        }
+
+        static void Visit(Point[] current,Point[] target,string[] keys)
+        {
             const int SWC_DESKTOP=8, SWFO_NEEDDISPATCH=1, SVGIO_ALLVIEW=2, SVSI_POSITIONITEM=0x80;
             object windows=null,desktop=null,shellView=null;
             IShellBrowser browser=null;
@@ -86,10 +112,11 @@ namespace VineDock {
                         if(!index.TryGetValue(p,out slot))throw new InvalidOperationException("Desktop positions changed");
                         index.Remove(p);
                     }
-                    points[i]=target[slot];
+                    if(keys!=null)keys[slot]=Identity(items[i]);
+                    else points[i]=target[slot];
                 }
                 if(view.ItemCount(SVGIO_ALLVIEW)!=items.Length)throw new InvalidOperationException("Desktop count changed");
-                view.SelectAndPositionItems(items.Length,items,points,SVSI_POSITIONITEM);
+                if(target!=null)view.SelectAndPositionItems(items.Length,items,points,SVSI_POSITIONITEM);
             }
             finally
             {
