@@ -468,12 +468,7 @@ namespace VineWidget
             string trailing = "";
             if (Config.ShowWidgetMeta)
             {
-                if (showDate)
-                {
-                    try { var stamp=File.GetLastWriteTime(path);trailing=stamp.Year>1601?stamp.ToString("M/d"):"—"; }
-                    catch (Exception) { trailing="—"; }
-                }
-                else trailing = ShelfKindLabel(path);
+                trailing=ShelfMetadata.Read(path,showDate);
             }
             float textX = icon.Right + gap;
             float textW = Math.Max(24f, right - (trailing.Length > 0 ? dateW : 0f) - 8f - textX);
@@ -501,23 +496,7 @@ namespace VineWidget
         }
 
         // What a manually added entry is, for the work shelf's trailing column.
-        static string ShelfKindLabel(string path)
-        {
-            try
-            {
-                if (Directory.Exists(path)) return "文件夹";
-                string ext = Path.GetExtension(path);
-                if (".lnk".Equals(ext, StringComparison.OrdinalIgnoreCase) ||
-                    ".url".Equals(ext, StringComparison.OrdinalIgnoreCase) ||
-                    ".exe".Equals(ext, StringComparison.OrdinalIgnoreCase) ||
-                    ".appref-ms".Equals(ext, StringComparison.OrdinalIgnoreCase))
-                    return "应用";
-                return "文件";
-            }
-            catch { return ""; }
-        }
-
-        static string FitShelfFilename(string name, Font font, float width)
+        internal static string FitShelfFilename(string name, Font font, float width)
         {
             if (MeasureLogical(name,font) <= width) return name;
             int dot = name.LastIndexOf('.');

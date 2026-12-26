@@ -62,6 +62,7 @@ namespace VineWidget
         }
         public void RenderTick()
         {
+            bool metadataChanged=ShelfMetadata.ConsumeChanges();
             if (!Config.IndependentCards)
             {
                 base.Render();
@@ -78,7 +79,8 @@ namespace VineWidget
                     // Only the running countdown needs a one-second card repaint. The
                     // calendar is effectively static and can wait much longer.
                     double interval = 30;
-                    if (id == "clock")
+                    if(metadataChanged && (id==Config.ShelfWorkId || id==Config.ShelfDocsId))interval=0;
+                    else if (id == "clock")
                     {
                         // Paint exactly once per wall-clock second: the timer ticks at
                         // 250 ms, and only the first tick carrying a new second repaints.

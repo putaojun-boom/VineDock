@@ -178,7 +178,30 @@ namespace VineWidget
         }
 
         static readonly Stack<Dictionary<string,string>> history = new Stack<Dictionary<string,string>>();
-        internal static bool CanUndo { get { return history.Count>0; } }
+        static Dictionary<string,string> editStart;
+        internal static bool EditingLayout { get { return editStart!=null; } }
+        internal static bool CanUndo { get { return !EditingLayout && history.Count>0; } }
+        internal static void BeginLayoutEdit()
+        {
+            if(!EditingLayout)editStart=CaptureLayout();
+        }
+        internal static void EndLayoutEdit(bool accept)
+        {
+            if(!EditingLayout)return;
+            var before=editStart;
+            editStart=null;
+            if(accept){PushLayout(before);Save();}
+            else ApplyLayout(before);
+        }
+
+        // A card drag is a preview while editing. Other preferences still save normally.
+        static void OverlayLayout(Dictionary<string,string> target,Dictionary<string,string> values)
+        {
+            if(values==null)return;
+            foreach(var pair in values)
+                if(string.IsNullOrEmpty(pair.Value))target.Remove(pair.Key);
+                else target[pair.Key]=pair.Value;
+        }
         static Dictionary<string,string> CaptureLayout()
         {
             Ensure();
@@ -193,7 +216,10 @@ namespace VineWidget
         }
         internal static void RememberLayout()
         {
-            var snapshot=CaptureLayout();
+            if(!EditingLayout)PushLayout(CaptureLayout());
+        }
+        static void PushLayout(Dictionary<string,string> snapshot)
+        {
             if(history.Count>=20) {
                 var recent=history.ToArray();
                 history.Clear();
@@ -332,6 +358,7 @@ namespace VineWidget
                 return;
             }
             readBlocked = false;
+            var preview=EditingLayout?CaptureLayout():null;
             var previous = committed;
             var edited = savePending ? new Dictionary<string,string>(map, map.Comparer) : null;
             map.Clear();
@@ -350,6 +377,7 @@ namespace VineWidget
             loaded = true;
             committed = new Dictionary<string,string>(map, map.Comparer);
             if (edited != null) MergePending(edited, previous);
+            OverlayLayout(map,preview);
             Batch(delegate {
                 Migrate(text != null);
                 if (edited != null) Save();
@@ -1170,12 +1198,18 @@ namespace VineWidget
                         if (apply.TryGetValue(pair.Key, out current) && current == pair.Value)
                             apply.Remove(pair.Key);
                     }
+                    var preview=EditingLayout?CaptureLayout():null;
+                    if(EditingLayout)foreach(var key in editStart.Keys){
+                        string value;
+                        if(disk.TryGetValue(key,out value))apply[key]=value;else apply.Remove(key);
+                    }
                     string text = BuildConfigText(apply);
                     map.Clear();
                     foreach (var pair in apply) map[pair.Key] = pair.Value;
                     committed = new Dictionary<string,string>(disk, map.Comparer);
+                    OverlayLayout(map,preview);
                     WriteAtomic(FilePath, text);
-                    committed = new Dictionary<string,string>(map, map.Comparer);
+                    committed = new Dictionary<string,string>(apply, map.Comparer);
                     savePending = false;
                 }
             }

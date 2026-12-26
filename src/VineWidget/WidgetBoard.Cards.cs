@@ -176,7 +176,13 @@ namespace VineWidget
         // card from the card itself left no way back except the settings page.
         void DrawCardButtons(Graphics g, WidgetDef def, RectangleF r, ThemePalette theme, bool hover)
         {
-            if (!hover) return;
+            if(Config.EditingLayout)
+            {
+                using(var edge=new Pen(Config.Pinned(def.Id)?theme.Muted:theme.Accent,2f))
+                using(var shape=Ink.Round(new RectangleF(r.Left+2,r.Top+2,r.Width-4,r.Height-4),14f))
+                    g.DrawPath(edge,shape);
+            }
+            if (!hover && !Config.EditingLayout) return;
             if(IsShelf(def)){
                 RectangleF find=new RectangleF(r.Right-60,r.Y+ShelfButtonY,26,24);
                 Color fg=theme.Id=="invisible"?(Ink.LocalTone(g,find)>0?Color.FromArgb(18,32,48):Color.White):theme.Text;
@@ -267,13 +273,19 @@ namespace VineWidget
         // The system-actions card at rest: one pill in the card's top-left corner, island-style. Everything
         // below it stays unpainted, and LayeredForm's alpha hit test follows the pixels, so the empty part of
         // the slot is click-through to the desktop instead of an invisible blocker.
+        internal static RectangleF ShelfHeadingArea(RectangleF r,float scale)
+        {
+            // The search and pin hit targets stay full-size when the header scales down.
+            return new RectangleF(r.X+21f,r.Y+14f,Math.Max(0,r.Width-21f-64f/scale),30f);
+        }
+
         void DrawHeader(Graphics g, WidgetDef def, RectangleF r, ThemePalette theme)
         {
             bool showIcon = Config.ShowWidgetIcons;
             if (def.Kind == WidgetKind.ShelfDocs || def.Kind == WidgetKind.ShelfWork)
             {
                 // Same metrics for both shelves, independent of list density and file count.
-                var area = new RectangleF(r.X+21f,r.Y+14f,Math.Max(0f,r.Width-70f),30f);
+                var area = ShelfHeadingArea(r,Math.Min(1f,Math.Max(.5f,lastFit)));
                 if (theme.Id=="invisible")
                     Ink.ShelfHeading(g,area,def.Name,def.Kind==WidgetKind.ShelfDocs,showIcon,null);
                 else

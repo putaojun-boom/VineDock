@@ -413,6 +413,20 @@ namespace VineWidget
             menu.Items.Add(hide);
 
             menu.Items.Add(new ToolStripSeparator());
+            var edit=new ToolStripMenuItem("开始编辑桌面布局");
+            var cancel=new ToolStripMenuItem("取消编辑并恢复全部位置");
+            edit.Click+=delegate {
+                if(Config.EditingLayout)Config.EndLayoutEdit(true);else Config.BeginLayoutEdit();
+                Program.Apply();
+            };
+            cancel.Click+=delegate {Config.EndLayoutEdit(false);Program.Apply();};
+            menu.Opening+=delegate {
+                edit.Text=Config.EditingLayout?"完成编辑并保存布局":"开始编辑桌面布局";
+                cancel.Visible=Config.EditingLayout;
+                hide.Enabled=settings.Enabled=!Config.EditingLayout;
+            };
+            menu.Items.Add(edit);
+            menu.Items.Add(cancel);
             var undo=new ToolStripMenuItem("撤销上次布局调整");
             undo.Click+=delegate { Config.UndoLayout(); Program.Apply(); };
             menu.Opening+=delegate { undo.Enabled=Config.CanUndo; };
@@ -436,6 +450,7 @@ namespace VineWidget
             layouts.DropDownItems.Add(new ToolStripSeparator());
             layouts.DropDownItems.Add("锁定所有可见组件",null,delegate { Config.PinVisible(true); Program.Apply(); });
             layouts.DropDownItems.Add("解锁所有可见组件",null,delegate { Config.PinVisible(false); Program.Apply(); });
+            menu.Opening+=delegate { layouts.Enabled=!Config.EditingLayout; };
             menu.Items.Add(layouts);
             ToolStripMenuItem reset = new ToolStripMenuItem("恢复默认位置");
             reset.Click += delegate
