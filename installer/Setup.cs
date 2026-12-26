@@ -44,10 +44,12 @@ class VineDockSetup
             bool desktop = !HasArg(args, "/NODESKTOP");
             bool startMenu = !HasArg(args, "/NOSTARTMENU");
             bool launch = HasArg(args, "/LAUNCH");
+            bool noLaunch = HasArg(args, "/NOLAUNCH");
+            bool existingInstall = File.Exists(TargetExe);
             try
             {
                 Install(TargetDir, desktop, startMenu, null);
-                if (launch) LaunchApp();
+                if (launch || (existingInstall && !noLaunch)) LaunchApp();
                 return 0;
             }
             catch (Exception ex)
