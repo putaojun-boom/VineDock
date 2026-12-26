@@ -355,7 +355,8 @@ namespace VineDock
                     if (result != null) Log("config: " + result);
                 }
                 catch (Exception exr) { Log("config recovery deferred: " + exr.Message); }
-System.Threading.ThreadPool.QueueUserWorkItem(_ => { try { var sw = Stopwatch.StartNew(); var df = Control.DefaultFont; Log("DefaultFont warmed in " + sw.ElapsedMilliseconds + " ms"); } catch (Exception ex) { Log(ex); } }); Program.T("main-enter"); GameMode.LoadOptions(); Theme.Refresh(); Program.T("theme");
+Welcome.ShowIfNeeded();
+                System.Threading.ThreadPool.QueueUserWorkItem(_ => { try { var sw = Stopwatch.StartNew(); var df = Control.DefaultFont; Log("DefaultFont warmed in " + sw.ElapsedMilliseconds + " ms"); } catch (Exception ex) { Log(ex); } }); Program.T("main-enter"); GameMode.LoadOptions(); Theme.Refresh(); Program.T("theme");
                 Motion.Refresh();
 try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.AboveNormal; } catch { } // stay responsive while builds load the PC
             SetUi.EnsureAutostart(); Program.T("autostart"); // only applies the choice made in the installer or Settings
@@ -441,6 +442,11 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
                 Microsoft.Win32.PowerModeChangedEventHandler onPower = (s, e) => { if (e.Mode == Microsoft.Win32.PowerModes.Resume) reassert(); };
                 Microsoft.Win32.SessionSwitchEventHandler onSession = (s, e) =>
                 {
+                    if(e.Reason==Microsoft.Win32.SessionSwitchReason.SessionLock || e.Reason==Microsoft.Win32.SessionSwitchReason.SessionUnlock){
+                        if(dock.IsHandleCreated && !dock.IsDisposed)dock.BeginInvoke((Action)delegate {
+                            dock.SessionPaused(e.Reason==Microsoft.Win32.SessionSwitchReason.SessionLock);
+                        });
+                    }
                     if (e.Reason == Microsoft.Win32.SessionSwitchReason.SessionUnlock || e.Reason == Microsoft.Win32.SessionSwitchReason.SessionLogon || e.Reason == Microsoft.Win32.SessionSwitchReason.ConsoleConnect || e.Reason == Microsoft.Win32.SessionSwitchReason.RemoteConnect) reassert();
                 };
                 EventHandler onDisplay = (s, e) => { Fullscreen.NotifyDisplayChange(); reassert(); };
@@ -477,6 +483,7 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
                     var watchdog = new Timer { Interval = 2000 };
                     watchdog.Tick += (s, e) =>
                     {
+                        if(dock.sessionPaused)return;
                         try
                         {
                             if (QuitRequested || dock.IsDisposed) return;
@@ -1519,8 +1526,14 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
                 if(pair.Length==2 && int.TryParse(pair[0],out sz) && double.TryParse(pair[1],System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out zoom) && zoom>=1 && zoom<=2.2){ size=sz; mag=zoom; }
             }
             ReleaseBottom();
+            string previousMonitor=DockMonitor;
             DockMonitor=name;
-            SetDockSize(size,mag);
+            try{SetDockSize(size,mag);}
+            catch(IOException){
+                DockMonitor=previousMonitor;
+                if(ShowDockOn && IsHandleCreated)ReserveBottom();
+                throw;
+            }
         }
         static void LoadSize()
         {
@@ -1564,9 +1577,15 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
 
         void SetDockSize(int size, double magnify)
         {
+            int oldSize=BaseSize;
+            double oldScale=MaxScale;
             BaseSize = Math.Max(28, Math.Min(88, size));
             MaxScale = Math.Max(1.0, Math.Min(2.2, magnify));
-            try { SaveLayout(); } catch(Exception ex) { Program.Log(ex); }
+            try { SaveLayout(); } catch(Exception ex) {
+                BaseSize=oldSize;MaxScale=oldScale;
+                Program.Log("Dock layout save failed "+VineDockLog.SafeError(ex));
+                throw new IOException("无法保存程序坞尺寸，已恢复原设置。请检查配置文件权限。",ex);
+            }
             Program.Mark = "Activate:closing-preview"; if (preview != null) preview.Close(); Program.Mark = "Activate:preview-closed";
             bool bigger = FitIconSource();
             FitCanvas();
@@ -1665,6 +1684,7 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
                 {
                     NativeMethods.POINT cp; NativeMethods.GetCursorPos(out cp);
                     Point lp = PointToClient(new Point(cp.X, cp.Y));
+                    cursorGuard.Interval=ClientRectangle.Contains(lp)?100:400;
                     if (ClientRectangle.Contains(lp))
                     {
                         UseWaitCursor = false;

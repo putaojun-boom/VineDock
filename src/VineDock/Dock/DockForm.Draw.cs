@@ -697,8 +697,28 @@ namespace VineDock
                 !item.ScaleSpring.IsSettled(1) || !item.Shift.IsSettled(0);
         }
 
+        internal bool sessionPaused;
+        internal void SessionPaused(bool paused)
+        {
+            sessionPaused=paused;
+            if(paused){
+                KbExit();
+                animTimer.Stop();cursorGuard.Stop();refreshTimer.Stop();
+                if(vsync.Active)vsync.Sleep();
+            }else if(!GameMode.On){
+                animTimer.Interval=16;animTimer.Start();cursorGuard.Start();refreshTimer.Start();
+            }
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if(!sessionPaused && !GameMode.On && animTimer!=null && animTimer.Interval>50)animTimer.Interval=16;
+        }
+
         void Step()
         {
+            if(sessionPaused){SessionPaused(true);return;}
             // 1.4.31: the idle tick used to call Fullscreen.Update() and re-hide the taskbar every frame
             // (50 ms). That is a lot of window enumeration while nothing is moving and showed up as a
             // constant 8-12% of one core. Throttle both to ~150 ms; gameplay/fullscreen detection is still
@@ -747,7 +767,7 @@ namespace VineDock
             }
 
             fullscreenTick++;
-            if (fullscreenTick % 3 == 0) Fullscreen.Update();
+            if (animTimer.Interval>50 || fullscreenTick % 3 == 0) Fullscreen.Update();
             if(GameMode.On)return; // every ~150 ms idle: the bar must step aside before the resize reads as a hitch
             // Re-assert the dock as soon as a native fullscreen window is gone. The 2 s watchdog was the
             // reason ESC looked like it "left the dock in the background": the window existed but stayed
@@ -807,6 +827,7 @@ namespace VineDock
             if(!away && !AutoHideDock && !wasBusy && !vsync.Active && hoverIndex<0 && labelIndex<0 && stripZone<0 &&
                 kbIndex<0 && dropIndex<0 && dragItem==null && pressItem==null && preview==null && popup==null &&
                 hideSpring.IsSettled(0,0.003) && !ClientRectangle.Contains(local) && !items.Any(NeedsMotion)){
+                if(!Fullscreen.Active && resumeGuardStep==0)animTimer.Interval=MemTrim.IdleMs()>=5000?100:50;
                 smoothX=double.NaN;smoothTk=0;priorPointerX=local.X;
                 speedAt=DateTime.UtcNow;speedPt=local;hoverTarget=null;
                 IntPtr front=Win32.GetForegroundWindow();

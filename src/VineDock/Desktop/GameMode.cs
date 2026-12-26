@@ -80,6 +80,11 @@ namespace VineDock
         internal const string ImmersiveChannel=Channel+".VisualOnly";
         internal static void PublishImmersive(bool hidden){
             Publish(immersive,ImmersiveChannel,hidden);
+            var island=IslandForm.Instance;
+            if(island!=null && !island.IsDisposed && island.IsHandleCreated && !IslandApp.IsIslandProcess){
+                try {island.BeginInvoke((Action)delegate {if(!island.IsDisposed)island.SetFullscreenHidden(hidden);});}
+                catch(InvalidOperationException){}
+            }
         }
         internal static void StartRelay(){
             try{
