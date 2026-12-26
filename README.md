@@ -4,7 +4,7 @@ A macOS-style desktop shell for Windows 11, written in C# (WinForms). It builds 
 
 完整重建请运行发布包根目录的 `一键重建.cmd`。重建前后会自动比对源码。运行 `验证\源码核查.ps1` 可与随包清单核对。
 
-See the [changelog](CHANGELOG.md) for what's new in v1.0.7: online update now has a standalone prominent button "检查更新 v1.0.7" under Settings → 备份与关于 → 在线更新. Clicking it checks the latest version immediately; when a newer version exists, a single confirmation dialog opens (current version, new version, notes), and confirming downloads the installer (SHA-256 verified when provided), exits VineDock and silently installs it in the current install folder. The old multi-row update setup is collapsed into the button, a status note and a small source row; the first click without a source lets you save the address once and continues automatically. Version unified as 1.0.7; targeted real-device checks only; exes remain unsigned and SHA256 lists are authoritative.
+See the [changelog](CHANGELOG.md) for what's new in v1.0.10: this is a clean security rebuild after Microsoft Defender falsely flagged the 1.0.9 VineIsland.exe as Trojan:Win32/Wacatac.H!ml. Features are unchanged from 1.0.9: Settings rebuilds its page at the final ClientSize/FontScale/K on every show path (including the default page when opened from the dock, top bar or shortcut), re-syncs K/FontScale after handle creation and Show before the fade, and no longer arms the hidden-state 160 ms resize debounce. All executables were rebuilt at version 1.0.10 and passed Microsoft Defender scans; online update keeps the built-in GitHub Releases source with the standalone "检查更新 v1.0.10" button. Executables remain unsigned; verify SHA-256 values before running.
 
 ## Built-in VineWidget (1.4.1+)
 

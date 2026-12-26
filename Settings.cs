@@ -1766,6 +1766,7 @@ namespace VineDock
                 f.StartPosition = FormStartPosition.Manual;
                 f.Location = new Point(20, 20);
                 f.ClientSize = new Size(width > 0 ? width : W, Math.Min(H, Math.Max(480, Screen.PrimaryScreen.WorkingArea.Height - 40)));
+                f.ForceBlockScale();
                 f.CreateControl();
                 string pageName = string.IsNullOrEmpty(page) ? "general" : page;
                 int subPage = 0;
@@ -1821,7 +1822,13 @@ namespace VineDock
             {
                 instance.ClientSize = new Size(wishW, wishH);
                 instance.ForceBlockScale();
-                if (page != null) instance.GoTo(page, true);
+                instance.search.Font = SetFont.Body();
+                instance.side.Invalidate(true);
+                // 1.0.9: always build the page at the final ClientSize/FontScale/K. The constructor
+                // builds the default page at its preliminary size; page == null (dock/top bar/shortcut)
+                // must rebuild it too, otherwise its rows/fonts keep the pre-show metrics.
+                string pageKey = page != null ? page : instance.current;
+                instance.GoTo(pageKey, page != null);
                 instance.Bounds = new Rectangle(
                     av.Left + (av.Width - instance.Width) / 2,
                     av.Top + (av.Height - instance.Height) / 2,
@@ -1829,16 +1836,9 @@ namespace VineDock
                 instance.PerformLayout();
                 Program.Log("SET bounds"); instance.CreateControl(); Program.Log("SET created");
                 instance.EnsureLayeredZero();
-                // Must still match after the handle exists; if Windows changed the client box,
-                // rebuild the page at the corrected block scale before showing anything.
-                float builtK = SetMetrics.K;
-                float liveK = instance.BlockFor(instance.ClientSize.Width, instance.ClientSize.Height);
-                if (Math.Abs(liveK - builtK) >= 0.0001f)
-                {
-                    instance.ForceBlockScale();
-                    instance.GoTo(instance.current, false);
-                    instance.Relayout();
-                }
+                // 1.0.9: handle creation can still change the client box or monitor DPI. Re-sync
+                // both K and FontScale (and rebuild the page if either moved) while still hidden.
+                instance.SyncShowMetrics();
                 instance.PerformLayout(); Program.Log("SET layout");
             }
             finally { instance.ResumeLayout(false); }
@@ -1852,6 +1852,9 @@ namespace VineDock
             f.Show(); Program.Log("SET shown");
             f.WindowState = FormWindowState.Normal;
             f.EnsureLayeredZero();
+            // 1.0.9: Show can settle the final client box/DPI and arm the 160ms resize debounce;
+            // sync again and drop that timer while alpha is still 0, before the first visible frame.
+            f.SyncShowMetrics();
             // Paint the final layout once while still fully transparent; the first frame that can
             // ever receive alpha > 0 is already the finished page at the final scale.
             f.Refresh();
@@ -2088,7 +2091,7 @@ namespace VineDock
                 SetUi.UpdateFontScale(Screen.FromControl(this));
                 search.Font = SetFont.Body();
                 side.Invalidate(true);
-                Relayout();
+                ForceBlockScale();
                 GoTo(current, false);
                 Invalidate(true);
             }
@@ -2333,7 +2336,7 @@ namespace VineDock
             base.OnResize(e);
             if (side == null || viewport == null || searchHost==null || search==null || Width < 100) return;
             ShellLayout();
-            ScheduleBlock();
+            if (Visible) ScheduleBlock();
             Invalidate();
         }
 
@@ -2368,6 +2371,28 @@ namespace VineDock
             ShellLayout();
         }
 
+        // 1.0.9: K, FontScale and the built page must describe the same final client box before
+        // the first visible frame. Rebuild only when the show pipeline changed either value and
+        // cancel any resize debounce that was armed while the window was still hidden.
+        void SyncShowMetrics()
+        {
+            float oldFont = SetUi.FontScale;
+            float oldK = SetMetrics.K;
+            SetUi.UpdateFontScale(IsHandleCreated ? Screen.FromControl(this) : Screen.FromPoint(Cursor.Position));
+            float newK = BlockFor(ClientSize.Width, ClientSize.Height);
+            bool fontChanged = Math.Abs(SetUi.FontScale - oldFont) >= 0.0001f;
+            bool kChanged = Math.Abs(newK - oldK) >= 0.0001f;
+            if (kChanged) { SetMetrics.K = newK; ShellLayout(); }
+            if (fontChanged || kChanged)
+            {
+                search.Font = SetFont.Body();
+                side.Invalidate(true);
+                GoTo(current, false);
+                Invalidate(true);
+            }
+            if (blockTimer != null) blockTimer.Stop();
+        }
+
         // The two shell panes derive from K and the client size; every path that changes either one
         // must come through here, otherwise the sidebar keeps an old width and the content pane runs
         // past the window edge.
@@ -2387,6 +2412,8 @@ namespace VineDock
             float k = BlockFor(ClientSize.Width, ClientSize.Height);
             if (Math.Abs(k - SetMetrics.K) < 0.015f) return;
             SetMetrics.K = k;
+            search.Font = SetFont.Body();
+            side.Invalidate(true);
             ShellLayout();
             if (!rebuild) return;
             string cur = current;
@@ -3134,7 +3161,7 @@ namespace VineDock
 
         bool EditUpdateSource()
         {
-            string cur = OnlineUpdate.GetSourceUrl() ?? "";
+            string cur = OnlineUpdate.ResolveSourceUrl();
             using (var d = new Form())
             {
                 d.Text = "设置更新源";
@@ -3154,7 +3181,7 @@ namespace VineDock
                 var tip = new Label
                 {
                     AutoSize = true, MaximumSize = new Size(590, 0), Margin = new Padding(0, 0, 0, 6),
-                    Text = "填写以下任一种更新源地址：\r\n1）GitHub Releases API：https://api.github.com/repos/OWNER/REPO/releases/latest\r\n2）通用 update.json：https://example.com/VineDock/update.json\r\n\r\n留空并保存可清除更新源。VineDock 只会在点击“检查更新”时联网。",
+                    Text = "填写以下任一种更新源地址；留空保存可恢复默认更新源：\r\n1）GitHub Releases API：https://api.github.com/repos/OWNER/REPO/releases/latest\r\n2）通用 update.json：https://example.com/VineDock/update.json\r\n\r\n默认源：putaojun-boom/VineDock 的 GitHub Releases Latest。\r\nVineDock 只会在点击“检查更新”时联网。",
                     ForeColor = SetUi.Text, BackColor = SetUi.Content
                 };
                 var box = new TextBox
@@ -3166,12 +3193,12 @@ namespace VineDock
                 var example = new Label
                 {
                     AutoSize = true, Margin = new Padding(0, 0, 0, 6), ForeColor = SetUi.Dim, BackColor = SetUi.Content,
-                    Text = "update.json 示例：{\"version\":\"1.0.7\",\"notes\":\"更新说明\",\"url\":\"https://example.com/VineDockSetup-1.0.7.exe\",\"sha256\":\"可选，64 位 SHA-256\"}"
+                    Text = "update.json 示例：{\"version\":\"1.0.10\",\"notes\":\"更新说明\",\"url\":\"https://example.com/VineDockSetup-1.0.10.exe\",\"sha256\":\"可选，64 位 SHA-256\"}"
                 };
                 var bar = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, BackColor = SetUi.Content, Margin = new Padding(0, 4, 0, 0) };
                 var saveBtn = new Button { Text = "保存", AutoSize = true, MinimumSize = new Size(88, 32), Margin = new Padding(8, 0, 0, 0) };
                 var cancelBtn = new Button { Text = "取消", AutoSize = true, MinimumSize = new Size(88, 32), Margin = new Padding(8, 0, 0, 0), DialogResult = DialogResult.Cancel };
-                var clearBtn = new Button { Text = "清除更新源", AutoSize = true, MinimumSize = new Size(104, 32), Margin = new Padding(8, 0, 0, 0) };
+                var clearBtn = new Button { Text = "恢复默认", AutoSize = true, MinimumSize = new Size(104, 32), Margin = new Padding(8, 0, 0, 0) };
                 saveBtn.Click += delegate
                 {
                     string raw = box.Text.Trim();
@@ -3219,10 +3246,10 @@ namespace VineDock
         void StartUpdateCheck()
         {
             if (updateChecking || updateDownloading) return;
-            string src = OnlineUpdate.GetSourceUrl();
+            string src = OnlineUpdate.ResolveSourceUrl();
             if (src == null)
             {
-                MessageBox.Show(this, "未配置更新源。\n\n请点击“检查更新”或“更新源”，填写 GitHub Releases API 或 update.json 地址，保存后会自动继续检查。", Brand.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, "未配置更新源，且默认更新源不可用。\n\n请在“更新源”中填写 GitHub Releases API 或 update.json 地址。", Brand.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             updateChecking = true; updateChecked = false; updateError = null;
@@ -3503,10 +3530,11 @@ namespace VineDock
                     c=NewCard();
                     Info(c,"当前版本",typeof(SettingsForm).Assembly.GetName().Version.ToString(3));
 
-                    // 1.0.7: standalone one-click update button. Click -> check -> single confirm -> auto download + silent install.
+                    // 1.0.8: built-in default GitHub Releases source; standalone one-click button: check -> single confirm -> auto download + silent install.
                     Head("在线更新");
                     {
-                        string srcUrl = OnlineUpdate.GetSourceUrl();
+                        string srcUrl = OnlineUpdate.ResolveSourceUrl();
+                        string customSrc = OnlineUpdate.GetSourceUrl();
                         string ver = typeof(SettingsForm).Assembly.GetName().Version.ToString(3);
                         bool busy = updateChecking || updateDownloading;
                         string btnText = updateDownloading ? "正在下载并自动安装…" : updateChecking ? "正在检查更新…" : "检查更新 v" + ver;
@@ -3520,30 +3548,21 @@ namespace VineDock
                                 PromptConfirmUpdateAndInstall();
                                 return;
                             }
-                            if (string.IsNullOrEmpty(srcUrl))
-                            {
-                                // First run: fill the update source once, then immediately continue the check.
-                                if (EditUpdateSource()) StartUpdateCheck();
-                                return;
-                            }
                             if (updateRelease != null) PromptConfirmUpdateAndInstall();
                             else StartUpdateCheck();
                         };
                         Add(updateBtn);
 
-                        if (updateDownloading) Note("正在下载更新并自动安装，完成后 VineDock 会自动退出；请保持设置窗口打开。");
+                        if (updateDownloading) Note("正在下载更新并自动安装（网络较慢时可能需要 1–3 分钟），完成后 VineDock 会自动退出；请保持设置窗口打开。");
                         else if (updateChecking) Note("正在检查最新版本…");
                         else if (updateChecked && !string.IsNullOrEmpty(updateError)) Note("检查更新失败：" + updateError + "　请检查更新源地址或网络后重试。");
                         else if (updateRelease != null) Note("发现新版本 " + updateRelease.Version + "，点击上方按钮确认后会自动下载并静默安装。");
-                        else if (updateChecked) Note("当前已是最新版本 v" + (updateLatestVersion ?? ver) + "。");
+                        else if (updateChecked) Note("当前已是最新版本 v" + ver + "。");
                         else Note("点一下即可检查最新版本；发现新版本后只需确认一次，就会自动下载、退出并静默安装。");
 
                         SetCard uc = NewCard();
-                        Link(uc, "更新源", srcUrl == null ? "未配置 · 点击设置" : OnlineUpdate.SourceKind(srcUrl) + " · 修改", delegate { EditUpdateSource(); });
-                        if (srcUrl == null)
-                            Note("未配置更新源时，首次点击“检查更新”会先让你填写一次更新源地址（GitHub Releases API 或 update.json），保存后自动继续检查。");
-                        else
-                            Note("更新源：" + ShortenText(srcUrl, 96));
+                        Link(uc, "更新源", OnlineUpdate.SourceKind(srcUrl) + " · 修改", delegate { EditUpdateSource(); });
+                        Note((string.IsNullOrEmpty(customSrc) ? "默认更新源：" : "自定义更新源：") + ShortenText(srcUrl, 96));
                     }
 
                     Head("完整配置备份");

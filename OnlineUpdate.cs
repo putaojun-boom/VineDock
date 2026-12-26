@@ -1,4 +1,4 @@
-// 1.0.3: initial online update loop for Settings > 备份与关于.
+// 1.0.8: built-in default GitHub Releases source (putaojun-boom/VineDock), standalone one-click update button.
 // Source URL is stored in dock.txt as "@update-url = <url>". Two response formats are accepted:
 //   1) GitHub Releases API: https://api.github.com/repos/OWNER/REPO/releases/latest
 //   2) Generic update.json: {"version":"1.0.4","notes":"...","url":"https://.../VineDockSetup-1.0.4.exe","sha256":"..."}
@@ -22,8 +22,9 @@ namespace VineDock
     static class OnlineUpdate
     {
         public const string ConfigKey = "update-url";
+        public const string DefaultSourceUrl = "https://api.github.com/repos/putaojun-boom/VineDock/releases/latest";
         public const int CheckTimeoutMs = 12000;
-        public const int DownloadTimeoutMs = 30000;
+        public const int DownloadTimeoutMs = 120000;
 
         public sealed class ReleaseInfo
         {
@@ -55,6 +56,12 @@ namespace VineDock
             if (string.IsNullOrEmpty(s)) return null;
             s = s.Trim();
             return s.Length == 0 ? null : s;
+        }
+
+        public static string ResolveSourceUrl()
+        {
+            string s = GetSourceUrl();
+            return string.IsNullOrEmpty(s) ? DefaultSourceUrl : s;
         }
 
         public static string SourceKind(string url)
