@@ -270,7 +270,8 @@ namespace VineDock
                     if (!invisible)
                     {
                         using (var fill = new SolidBrush(Color.FromArgb(Math.Min(246, (int)(spec.Density * 1.5)), theme.Card))) Ink.FillRound(g, fill, rect, cardRadius);
-                        using (var pen = new Pen(theme.Border, Math.Max(1f, k))) g.DrawPath(pen, Ink.Round(rect, cardRadius));
+                        using (var pen = new Pen(theme.Border, Math.Max(1f, k)))
+                        using (var outline=Ink.Round(rect,cardRadius))g.DrawPath(pen,outline);
                     }
                     DrawText(g, title, new RectangleF(rect.X + 10 * k, rect.Y + 7 * k, rect.Width - 20 * k, rect.Height * 0.32f), cardMuted);
                 };
@@ -296,7 +297,8 @@ namespace VineDock
                     if (!invisible)
                     {
                         using (var fill = new SolidBrush(Color.FromArgb(Math.Min(244, (int)(spec.Density * 1.45)), theme.CardAlt))) Ink.FillRound(g, fill, rect, cardRadius);
-                        using (var pen = new Pen(theme.Border, Math.Max(1f, k))) g.DrawPath(pen, Ink.Round(rect, cardRadius));
+                        using (var pen = new Pen(theme.Border, Math.Max(1f, k)))
+                        using (var outline=Ink.Round(rect,cardRadius))g.DrawPath(pen,outline);
                     }
                     float ic = Math.Min(rect.Height * 0.46f, 24f * k);
                     var iconBox = new RectangleF(rect.X + 9 * k, rect.Y + (rect.Height - ic) / 2f, ic, ic);

@@ -310,7 +310,11 @@ namespace VineDock
 
             // Sidebar
 
-            side.Picked += key => GoTo(key, true);
+            side.Picked += key => {
+                string query=searchPlaceholder?"":search.Text.Trim();
+                GoTo(key,true);
+                if(query!="")RevealSearchMatch(query);
+            };
             Program.Mark = "SET sidebar-items"; AddSidebarItems(); Program.Mark = "SET sidebar-added";
             Controls.Add(side);
 
@@ -373,7 +377,12 @@ namespace VineDock
 
             captureTimer.Tick += (s, e) => CancelCapture();
             Application.AddMessageFilter(this);
-            FormClosed += (s, e) => { CancelCapture(); captureTimer.Dispose(); Application.RemoveMessageFilter(this); };
+            Disposed += (s, e) => {
+                CancelCapture(); captureTimer.Dispose();
+                if(blockTimer!=null)blockTimer.Dispose();
+                if(snapTimer!=null)snapTimer.Dispose();
+                Application.RemoveMessageFilter(this);
+            };
         }
 
         // PMv2: moving the window to a monitor with another scale factor must refresh the
@@ -413,10 +422,10 @@ namespace VineDock
             side.All.Add(new SetSide.Item {Divider=true});
             side.All.Add(new SetSide.Item {Key="menubar",Name="菜单栏",Glyph="\uE9E9",Keywords="状态 网速 内存 CPU 排列"});
             side.All.Add(new SetSide.Item {Key="controls",Name="控制中心",Glyph="\uE9F5",Keywords="截屏 截图 录屏 热点 快捷按钮"});
-            side.All.Add(new SetSide.Item {Key="dock",Name="程序坞",Glyph="\uE7F4",Keywords="Dock 屏幕 显示器 放大 大小 图标 任务栏 锁定 布局 保存 桌面整理 显示桌面 返回桌面 最小化"});
+            side.All.Add(new SetSide.Item {Key="dock",Name="程序坞",Glyph="\uE7F4",Keywords="Dock 屏幕 显示器 放大 大小 图标 任务栏 锁定 布局 保存 桌面整理 显示桌面 返回桌面 回桌面 最小化"});
             side.All.Add(new SetSide.Item {Key="launchpad",Name="启动台",Glyph="\uE80F",Keywords="排序 显示方式 网格"});
             side.All.Add(new SetSide.Item {Key="island",Name="灵动岛",Glyph="\uE768",Keywords="电量 音量 蓝牙 传输 倒计时 专注 歌词 音乐 日程 提醒 暂存 文件 下载"});
-            side.All.Add(new SetSide.Item {Key="widgets",Name="小组件",Glyph="\uECA5",Keywords="时钟 日历 文件夹"});
+            side.All.Add(new SetSide.Item {Key="widgets",Name="小组件",Glyph="\uECA5",Keywords="时钟 日历 文件夹 收纳框 常用文档"});
             side.All.Add(new SetSide.Item {Divider=true});
             side.All.Add(new SetSide.Item {Key="backup",Name="备份与关于",Glyph="\uE895",Keywords="恢复 导出 导入 配置 版本 日志 诊断 布局 预览 脱敏 隐私 自检 修复"});
 
@@ -424,6 +433,37 @@ namespace VineDock
         }
 
         // ----- navigation -----
+
+        internal static string SearchTerm(string query)
+        {
+            switch(query){
+                case "返回桌面":case "回桌面":case "最小化":return "显示桌面按钮";
+                case "桌面图标":return "显示桌面图标";
+                case "任务栏":return "任务栏";
+                case "截图":return "截屏";
+                case "收纳":case "收纳框":return "收纳框";
+                default:return query;
+            }
+        }
+        void RevealSearchMatch(string query)
+        {
+            var term=SearchTerm(query);
+            foreach(Control card in body.Controls)
+            foreach(Control c in card.Controls){
+                var row=c as SetRow;
+                if(row==null || (Zh.T(row.Label)??"").IndexOf(term,StringComparison.OrdinalIgnoreCase)<0)continue;
+                row.SearchMatch=true;
+                row.AccessibleName=Zh.T(row.Label);
+                var toggle=row.Widget as SetToggle;
+                if(toggle!=null)toggle.AccessibleName=row.AccessibleName;
+                if(vsync!=null)vsync.Sleep();
+                int y=Math.Max(0,Math.Min(body.Height-viewport.Height,card.Top+row.Top-SetMetrics.S(20)));
+                scroll=y;scrollF=scrollTarget=y;scrollS.Snap(y);
+                ApplyScroll();row.Invalidate();
+                if(row.Widget!=null && row.Widget.CanFocus)row.Widget.Focus();
+                return;
+            }
+        }
 
         public void GoTo(string key, bool record)
         {
@@ -446,9 +486,10 @@ namespace VineDock
             }
             if (fadeCover != null) { Controls.Remove(fadeCover); fadeCover.Dispose(); fadeCover = null; }
             if (fade) SendMessage(viewport.Handle,0x000B,IntPtr.Zero,IntPtr.Zero);
+            var pageTime=Stopwatch.StartNew();
             try { BuildPage(key); }
             catch { if(from!=null)from.Dispose(); throw; }
-            finally { if(fade) SendMessage(viewport.Handle,0x000B,(IntPtr)1,IntPtr.Zero); }
+            finally { Program.Slow("Settings page "+key,pageTime); if(fade) SendMessage(viewport.Handle,0x000B,(IntPtr)1,IntPtr.Zero); }
             if (fade)
             {
                 try { to = new Bitmap(viewport.Width, viewport.Height); viewport.DrawToBitmap(to, new Rectangle(0, 0, to.Width, to.Height)); }
@@ -835,7 +876,7 @@ namespace VineDock
             try{raw=File.ReadAllText(path,Encoding.UTF8);}catch(Exception ex){MessageBox.Show(owner,"无法读取日志："+ex.Message,Brand.Name,MessageBoxButtons.OK,MessageBoxIcon.Warning);return;}
             string safe=VineDockLog.SanitizeLog(raw);
             using(var f=new Form{Text="诊断日志预览（已脱敏）",ClientSize=new Size(760,520),StartPosition=FormStartPosition.CenterParent,MinimizeBox=false,ShowInTaskbar=false,TopMost=true,Font=new Font("Noto Sans SC",9f)}){
-                var note=new Label{Text="已隐藏盘符路径、URL 查询参数、歌名/搜索词。分享前仍请人工检查。",Dock=DockStyle.Top,Height=34,TextAlign=ContentAlignment.MiddleLeft,Padding=new Padding(10,0,0,0)};
+                var note=new Label{Text="仅导出版本、时间、组件与事件类别。分享前请检查预览。",Dock=DockStyle.Top,Height=34,TextAlign=ContentAlignment.MiddleLeft,Padding=new Padding(10,0,0,0)};
                 var box=new TextBox{Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both,WordWrap=false,Dock=DockStyle.Fill,BackColor=SystemColors.Window,Text=safe};
                 var bar=new FlowLayoutPanel{Dock=DockStyle.Bottom,FlowDirection=FlowDirection.RightToLeft,Height=42,Padding=new Padding(8,6,8,6)};
                 var close=new Button{Text="关闭",Width=80,DialogResult=DialogResult.Cancel};
@@ -1868,11 +1909,12 @@ namespace VineDock
                     Head("联网内容");
                     c=NewCard();
                     Toggle(c,"在线获取歌词（网易云 / LRCLIB）",SetCfg.GetBool("online-lyrics",true),v=>SetCfg.SetBool("online-lyrics",v));
+                    Toggle(c,"在线获取封面和补充时长",SetCfg.GetBool("online-covers",SetCfg.GetBool("online-lyrics",true)),v=>SetCfg.SetBool("online-covers",v));
                     Toggle(c,"在线获取网站图标",SetCfg.GetBool("online-site-icons",true),v=>SetCfg.SetBool("online-site-icons",v));
                     Toggle(c,"使用 Google favicon 兜底",SetCfg.GetBool("online-google-favicon",true),v=>SetCfg.SetBool("online-google-favicon",v));
-                    Link(c,"歌词缓存（内存与本地文件）","清除",()=>{
-                        bool cleared = Lyrics.ClearCache();
-                        SetStatus(cleared ? "歌词缓存已清除，切歌后按设置重新获取。" : "未能完整清除歌词缓存，请检查文件占用或权限。");
+                    Link(c,"歌词与封面缓存（内存与本地文件）","清除",()=>{
+                        bool cleared = MediaCache.Clear(true) & Lyrics.ClearCache();
+                        SetStatus(cleared ? "歌词与封面缓存已清除，切歌后按设置重新获取。" : "未能完整清除歌词与封面缓存，请检查文件占用或权限。");
                     });
                     Note("关闭后只使用本地缓存与默认图标；离线时程序坞、顶栏、搜索和窗口管理保持可用。");
                     Head("一键修复中心");
@@ -1983,7 +2025,12 @@ namespace VineDock
                         };
                         Action commit=()=>{
                             if(prev.DockSize!=DockForm.CurrentSize || Math.Abs(prev.Magnify-DockForm.CurrentMagnify)>.0001)
-                                DockForm.Instance.ApplyDockSize(prev.DockSize,prev.Magnify);
+                                try { DockForm.Instance.ApplyDockSize(prev.DockSize,prev.Magnify); }
+                                catch(IOException ex){
+                                    push(DockForm.CurrentSize,DockForm.CurrentMagnify);
+                                    SetStatus(ex.Message);
+                                    OnUi(delegate{if(current=="dock")GoTo("dock",false);});
+                                }
                         };
                         SetRow sizeRow=SliderRow(dc, "Size", (DockForm.CurrentSize - DockForm.MinSize) / sizeSpan, true,
                             v => push((int)Math.Round(DockForm.MinSize + v * sizeSpan), DockForm.CurrentMagnify));

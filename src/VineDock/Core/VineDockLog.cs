@@ -57,17 +57,24 @@ namespace VineDock
 
 		// Applied to log text before it is previewed/exported for sharing.
 		internal static string SanitizeLog(string text)
-		{
-			if (string.IsNullOrEmpty(text)) return "";
-			try
-			{
-				text = Regex.Replace(text, @"(?i)(https?://[^\s?]+)\?[^\s]*", "$1?<redacted>");
-				text = Regex.Replace(text, @"(?i)\b(q|title|query|artist)=([^\s&]+)", "$1=<redacted>");
-				text = Regex.Replace(text, @"(?i)\b[a-z]:\\[^\r\n\t""'<>|]+", "<path>");
-				text = Regex.Replace(text, @"\\\\(?:[^\\\s]+\\[^\\\s]+)+", "<unc-path>");
-				return text;
-			}
-			catch { return "<log sanitize failed>"; }
-		}
-	}
+        {
+            // Export a fixed schema. A new log producer cannot leak free-form messages by default.
+            var output=new StringBuilder("VineDock "+VineRelease.Version+Environment.NewLine);
+            var time=new Regex(@"\b[0-2]\d:[0-5]\d:[0-5]\d\b");
+            var component=new Regex(@"\b(DesktopIcons|Settings|Update|MEDIA|ART|LYRICS|ISLAND|Dock|WindowTheme|Capture|START|EXIT|UI STALL)\b",RegexOptions.IgnoreCase);
+            var problem=new Regex(@"\b(IOException|UnauthorizedAccessException|WebException|InvalidOperationException|ArgumentException|TimeoutException|FormatException|OutOfMemoryException|SLOW|UNHANDLED|failed|error|timeout)\b",RegexOptions.IgnoreCase);
+            using(var input=new StringReader(text??"")){
+                string line;
+                while((line=input.ReadLine())!=null){
+                    var c=component.Match(line);
+                    var kind=problem.Match(line);
+                    if(!c.Success && !kind.Success)continue;
+                    output.Append(time.Match(line).Value).Append(" ")
+                          .Append(c.Success?c.Value:"App").Append(" ")
+                          .AppendLine(kind.Success?kind.Value:"event");
+                }
+            }
+            return output.ToString();
+        }
+    }
 }

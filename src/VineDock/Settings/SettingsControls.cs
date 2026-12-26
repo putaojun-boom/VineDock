@@ -483,6 +483,7 @@ namespace VineDock
     sealed class SetRow : Control
     {
         public string Label, Value;
+        internal bool SearchMatch;
         public bool Chevron;
         public Control Widget;
         public new Action Click;
@@ -506,6 +507,7 @@ namespace VineDock
         public void SetWidget(Control w)
         {
             Widget = w;
+            if(w!=null && string.IsNullOrEmpty(w.AccessibleName))w.AccessibleName=Zh.T(Label);
             widgetW = w.Width;
             Controls.Add(w);
             Fit(Width);
@@ -553,6 +555,10 @@ namespace VineDock
         {
             var g = e.Graphics;
 
+            if(SearchMatch){
+                using(var tint=new SolidBrush(Color.FromArgb(30,SetUi.Accent)))g.FillRectangle(tint,ClientRectangle);
+                using(var bar=new SolidBrush(SetUi.Accent))g.FillRectangle(bar,0,3,SetMetrics.S(3),Height-6);
+            }
             int right = Width - SetMetrics.RowInset;
             if (Chevron)
             {
@@ -799,6 +805,22 @@ namespace VineDock
         public event Action<double> Changed;
 
         public Action Released;
+        double initial;
+        protected override bool ProcessCmdKey(ref Message msg,Keys key)
+        {
+            if(drag && key==Keys.Escape){
+                drag=false;Capture=false;Value=initial;
+                if(Changed!=null)Changed(val);
+                return true;
+            }
+            if(!drag && (key==Keys.Left || key==Keys.Right || key==Keys.Home || key==Keys.End)){
+                Value=key==Keys.Home?0:key==Keys.End?1:val+(key==Keys.Left?-.02:.02);
+                if(Changed!=null)Changed(val);
+                if(Released!=null)Released();
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg,key);
+        }
         void FinishDrag(){
             if(!drag)return;
             drag=false;
@@ -827,7 +849,7 @@ namespace VineDock
             if (Changed != null) Changed(val);
         }
 
-        protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left) { drag = true; Capture = true; Pick(e.X); } }
+        protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left) { Focus(); initial=val; drag = true; Capture = true; Pick(e.X); } }
         protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); if (drag) Pick(e.X); }
         protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); FinishDrag(); }
         protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Cursor = Enabled ? Cursors.Hand : Cursors.Default; Invalidate(); }

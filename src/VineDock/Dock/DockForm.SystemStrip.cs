@@ -196,6 +196,11 @@ namespace VineDock
         {
             if(powerMenu!=null)powerMenu.Dispose();
             var menu=powerMenu=new ContextMenuStrip {ShowImageMargin=false,Font=Typography.Text(10f)};
+            if(!SystemInformation.HighContrast){
+                menu.BackColor=Color.FromArgb(32,38,48);
+                menu.ForeColor=Color.FromArgb(238,242,248);
+                menu.Renderer=new PowerMenuRenderer();
+            }
             for(int i=0;i<=(it.HasDesktopTile?5:4);i++){
                 int action=i;
                 menu.Items.Add(ToolName(action),null,delegate { ActivateTool(it,action); });
