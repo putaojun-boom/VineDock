@@ -5,6 +5,7 @@
 ```powershell
 powershell.exe -NoProfile -File .\重建.ps1
 powershell.exe -NoProfile -File .\tests\Verify.ps1
+powershell.exe -NoProfile -File .\tests\Regression.ps1
 ```
 
 PowerShell 7 运行 tests/Verify.ps1 时，需要 Python 3 与 pythonnet。更新元数据测试会使用项目原生的 .NET Framework 解析器。其他组件不依赖 Python。
