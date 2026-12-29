@@ -50,16 +50,18 @@ namespace VineDock
         int openedAt;
         int beat;
         int perfSeen;
-        bool closing;
+        volatile bool closing;
         bool downWas, escWas;
         string hover = "";
         string drag = "";
         Point lastHitPoint;
         int lastDragApply;
-        int lastMediaKey = int.MinValue;
+        float lastSent;
+        int brightnessRevision;
+        readonly PanelPlayback playback = new PanelPlayback();
         string tintKey = "";
         Color tintColor = Color.Empty;
-        bool busy;
+        volatile bool busy;
         // A centre panel is not a pop-up menu: the pointer glow that the menu-bar panels follow does not belong
         // here, and following it forced a full-window repaint on every mouse move (the sheet is ~1100x1500, so
         // clicking around made it stutter). The material is called with a pointer far outside every rect, so its
@@ -237,17 +239,9 @@ namespace VineDock
                 using (var shot = new Bitmap(cap.Width, cap.Height, PixelFormat.Format32bppPArgb))
                 {
                     using (Graphics g = Graphics.FromImage(shot)) g.CopyFromScreen(cap.Location, Point.Empty, cap.Size);
+                    var from = new Rectangle(b.Left - cap.Left, b.Top - cap.Top, b.Width, b.Height);
                     using (Bitmap blur = GlassPanel.BlurBitmap(shot, 38))
-                    {
-                        if (backdrop != null) backdrop.Dispose();
-                        backdrop = new Bitmap(b.Width, b.Height, PixelFormat.Format32bppPArgb);
-                        using (Graphics g = Graphics.FromImage(backdrop))
-                            g.DrawImage(blur, new Rectangle(0, 0, b.Width, b.Height), new Rectangle(b.Left - cap.Left, b.Top - cap.Top, b.Width, b.Height), GraphicsUnit.Pixel);
-                    }
-                    if (backdropSharp != null) { backdropSharp.Dispose(); backdropSharp = null; }
-                    backdropSharp = new Bitmap(b.Width, b.Height, PixelFormat.Format32bppPArgb);
-                    using (Graphics g = Graphics.FromImage(backdropSharp))
-                        g.DrawImage(shot, new Rectangle(0, 0, b.Width, b.Height), new Rectangle(b.Left - cap.Left, b.Top - cap.Top, b.Width, b.Height), GraphicsUnit.Pixel);
+                        LiquidGlass.ReplaceBackdrop(ref backdrop, ref backdropSharp, blur, shot, from, b.Size);
                 }
             }
             catch { }
@@ -563,7 +557,7 @@ namespace VineDock
         {
             Rectangle rc = rPlaying;
             if (rc.IsEmpty) return;
-            MediaInfo m = Feed.Media;
+            MediaInfo m = playback.Current;
 
             using (var sh = new SolidBrush(Palette.Black(16)))
             using (var sp = SetUi.Round(new RectangleF(rc.X + 0.5f, rc.Y + V(2.5f), rc.Width - 1, rc.Height - 1), V(Tokens.RadiusWindow)))
@@ -751,6 +745,8 @@ namespace VineDock
                 try { BeginInvoke(new Action<int>(OnBrightnessChanged), value); } catch { }
                 return;
             }
+            brightnessRevision++;
+            if (value == bright) return;
             bright = value;
             Invalidate();
         }
@@ -918,8 +914,8 @@ namespace VineDock
             {
                 // Only the left button drags: a pointer move with the button up must not touch the
                 // slider, even when a WM_LBUTTONUP was swallowed by another surface.
-                if ((GetAsyncKeyState(0x01) & 0x8000) == 0) { drag = ""; Capture = false; }
-                else ApplySlider(drag, e.X);
+                if ((GetAsyncKeyState(0x01) & 0x8000) == 0) EndSlider();
+                else ApplySlider(e.X);
             }
         }
 
@@ -935,12 +931,7 @@ namespace VineDock
         {
             base.OnMouseDown(e);
             if (e.Button != MouseButtons.Left) return;
-            foreach (string k in tracks.Keys)
-            {
-                Rectangle tr = tracks[k];
-                Rectangle hit = new Rectangle(tr.X - V(6), tr.Y - V(10), tr.Width + V(12), tr.Height + V(20));
-                if (hit.Contains(e.Location)) { drag = k; Capture = true; ApplySlider(k, e.X); return; }
-            }
+            if (drag.Length > 0 || StartSlider(e.Location)) return;
             string h = Hit(e.Location);
             if (h.Length == 0) return;
             lastHitPoint = e.Location;
@@ -950,19 +941,36 @@ namespace VineDock
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
-            if (drag == "slidersound") Audio.SetVolume(volume / 100f); // settle on the verified path
-            drag = "";
-            Capture = false;
+            if (e.Button == MouseButtons.Left) EndSlider();
         }
 
-        // A lost capture ends the press: clear the sliders right here so a missed WM_LBUTTONUP can
-        // never leave the knob following a pointer that is no longer holding the button.
         protected override void OnMouseCaptureChanged(EventArgs e)
         {
             base.OnMouseCaptureChanged(e);
-            if (Capture || drag.Length == 0 || (GetAsyncKeyState(0x01) & 0x8000) != 0) return;
-            if (drag == "slidersound") Audio.SetVolume(volume / 100f);
+            if (!Capture && drag.Length > 0 && (GetAsyncKeyState(0x01) & 0x8000) == 0) EndSlider();
+        }
+
+        bool StartSlider(Point point)
+        {
+            foreach (var pair in tracks)
+            {
+                if (!Rectangle.Inflate(pair.Value, V(6), V(10)).Contains(point)) continue;
+                drag = pair.Key;
+                lastSent = -1f;
+                try { Capture = true; } catch { } // heartbeat also tracks a refused capture
+                ApplySlider(point.X);
+                return true;
+            }
+            return false;
+        }
+
+        void EndSlider()
+        {
+            if (drag.Length == 0) return;
+            bool sound = drag == "slidersound";
             drag = "";
+            if (Capture) Capture = false;
+            if (sound) Audio.SetVolume(volume / 100f);
         }
 
         string Hit(Point p)
@@ -971,24 +979,35 @@ namespace VineDock
             return "";
         }
 
-        void ApplySlider(string id, int x)
+        internal static bool SliderChanged(Rectangle track, int x, bool sound, ref float last)
         {
-            Rectangle tr = tracks[id];
-            float frac = (x - tr.X) / (float)tr.Width;
-            frac = Math.Max(0f, Math.Min(1f, frac));
-            if (id == "slidersound")
+            if (track.Width <= 0) return false;
+            float value = Math.Max(0f, Math.Min(1f, (x - track.Left) / (float)track.Width));
+            // Keep the exact audio scalar. The display service only accepts whole percentages.
+            if (!sound) value = (int)Math.Round(value * 100);
+            if (value == last) return false;
+            last = value;
+            return true;
+        }
+
+        void ApplySlider(int x)
+        {
+            lastDragApply = Environment.TickCount;
+            Rectangle track;
+            bool sound = drag == "slidersound";
+            if (!tracks.TryGetValue(drag, out track) || !SliderChanged(track, x, sound, ref lastSent)) return;
+            if (!sound)
             {
-                // While dragging, follow the pointer exactly. Reading the level back here made the
-                // knob jump backwards whenever the endpoint reported its previous value for a frame.
-                Audio.SetVolumeQuick(frac);
-                volume = (int)Math.Round(frac * 100);
-                volumeKnown = true;
+                // SetLatest raises Changed synchronously and the handler owns repainting.
+                Brightness.SetLatest((int)lastSent);
+                return;
             }
-            else
-            {
-                Brightness.SetLatest((int)Math.Round(frac * 100));
-                bright = (int)Math.Round(frac * 100);
-            }
+            float level = lastSent;
+            if (!Audio.SetVolumeQuick(level)) lastSent = -1f;
+            int percent = (int)Math.Round(level * 100);
+            if (volumeKnown && volume == percent) return;
+            volume = percent;
+            volumeKnown = true;
             Invalidate();
         }
 
@@ -1024,12 +1043,12 @@ namespace VineDock
                 }
                 case "widgets": widgetsOn = !widgetsOn; Invalidate(); try { WidgetCfg.Toggle(); } catch { } return;
                 case "sounddev": OpenUri("ms-settings:sound"); return;
-                case "npprev": MediaFeed.Previous(); Invalidate(); return;
-                case "npplay": MediaFeed.TogglePlayPause(); Invalidate(); return;
-                case "npnext": MediaFeed.Next(); Invalidate(); return;
+                case "npprev": MediaFeed.Previous(playback.Current); Invalidate(); return;
+                case "npplay": MediaFeed.TogglePlayPause(playback.Current); Invalidate(); return;
+                case "npnext": MediaFeed.Next(playback.Current); Invalidate(); return;
                 case "npseek":
                     {
-                        MediaInfo m = Feed.Media;
+                        MediaInfo m = playback.Current;
                         if (m != null && m.Duration > 0)
                         {
                             Rectangle bar = new Rectangle(rPlaying.X + V(10), rPlaying.Y + V(61), rPlaying.Width - V(20), V(3));
@@ -1093,34 +1112,11 @@ namespace VineDock
             // A layered/no-activate sheet can lose the first WM_LBUTTONDOWN to a top-most surface.
             // Recover the press edge from the physical mouse so the slider still starts.
             if (down && !downWas && drag.Length == 0 && Bounds.Contains(Cursor.Position))
-            {
-                Point pt = PointToClient(Cursor.Position);
-                foreach (string k in tracks.Keys)
-                {
-                    Rectangle tr = tracks[k];
-                    Rectangle hit = new Rectangle(tr.X - V(6), tr.Y - V(10), tr.Width + V(12), tr.Height + V(20));
-                    if (!hit.Contains(pt)) continue;
-                    drag = k;
-                    try { Capture = true; } catch { }
-                    ApplySlider(k, pt.X);
-                    break;
-                }
-            }
+                StartSlider(PointToClient(Cursor.Position));
             if (drag.Length > 0)
             {
-                // ShowWithoutActivation windows can lose the mouse capture used by a slider.
-                // Keep following the physical cursor until the button is released.
-                if (!down)
-                {
-                    if (drag == "slidersound") Audio.SetVolume(volume / 100f); // settle on the verified path
-                    drag = "";
-                    Capture = false;
-                }
-                else if (unchecked(now - lastDragApply) > 35)
-                {
-                    lastDragApply = now;
-                    ApplySlider(drag, PointToClient(Cursor.Position).X);
-                }
+                if (!down) EndSlider();
+                else if (unchecked(now - lastDragApply) > 35) ApplySlider(PointToClient(Cursor.Position).X);
             }
             // Clicks on the menu bar itself are left to TopBar, which toggles this sheet; closing here on mouse-down
             // would race its mouse-up handler and immediately reopen the sheet.
@@ -1131,17 +1127,8 @@ namespace VineDock
             }
             downWas = down;
 
-            // The slider drags below still poll the physical cursor, because a no-activate layered window can
-            // swallow WM_MOUSEMOVE; nothing else needs the cursor position now that the glass stays at rest.
-
             beat++;
-            if (beat % 30 == 0)
-            {
-                MediaInfo mm = Feed.Media;
-                int mk = mm == null ? 0
-                    : (((mm.Title ?? "") + "\u0001" + (mm.Artist ?? "")).GetHashCode() ^ (MediaFeed.DisplayPlayingFor(mm) ? 1 : 0) ^ ((int)mm.Position << 1));
-                if (mk != lastMediaKey) { lastMediaKey = mk; Invalidate(); }
-            }
+            if (playback.Update(now, Visible && !GameMode.On)) Invalidate();
             if (beat % 90 == 0)
             {
                 bool changed = SyncQuick();
@@ -1189,8 +1176,10 @@ namespace VineDock
 
         void KickSlow()
         {
-            if (busy) return;
+            if (busy || closing) return;
             busy = true;
+            int revision = brightnessRevision;
+            bool readBrightness = drag != "sliderdisplay";
             Task.Run(() =>
             {
                 bool? bt = null;
@@ -1198,25 +1187,33 @@ namespace VineDock
                 int btc = -1;
                 string ss = null;
                 string snd = null;
+                if (closing) return;
                 try { bt = DeviceFeed.RadioOn("Bluetooth"); } catch { }
+                if (closing) return;
                 try { btc = DeviceFeed.ConnectedBluetooth().Count; } catch { }
+                if (closing) return;
                 try { string def; DeviceFeed.AudioOutputs(out def); snd = def; } catch { }
-                try { br = Brightness.Get(); } catch { }
+                if (closing) return;
+                if (readBrightness) { try { br = Brightness.Get(); } catch { } }
+                if (closing) return;
                 try
                 {
                     WifiNetwork cur = Wifi.Scan().FirstOrDefault(n => n.Connected);
                     ss = cur == null ? "" : cur.Name;
                 }
                 catch { }
+                if (closing) return;
                 try
                 {
                     BeginInvoke(new Action(() =>
                     {
                         busy = false;
+                        if (closing) return;
                         bool ch = false;
                         if (bt.HasValue && bt != btOn) { btOn = bt; ch = true; }
                         if (btc >= 0 && btc != btConnected) { btConnected = btc; ch = true; }
-                        if (br != -2 && br != bright) { bright = br; ch = true; }
+                        // A read started before a drag can return even after the user releases it.
+                        if (br != -2 && revision == brightnessRevision && drag != "sliderdisplay" && br != bright) { bright = br; ch = true; }
                         if (ss != null && ss != ssid) { ssid = ss; ch = true; }
                         if (snd != null && snd != soundName) { soundName = snd; ch = true; }
                         if (ch) Invalidate();
@@ -1239,17 +1236,16 @@ namespace VineDock
             Close();
         }
 
-        protected override void OnFormClosed(FormClosedEventArgs e)
+        protected override void Dispose(bool disposing)
         {
-            // Note: no LiquidGlass.ClearCaches() here. Those caches are shared with the dock, the menu bar and
-            // every card, and the lens entries are keyed by rect, so dropping the centre's entries took the whole
-            // shell's glass with it: the next frame everywhere had to rebuild its lens. That was the hitch on
-            // close. The panel's own bitmaps are the only thing this form owns, and they are disposed below.
-            base.OnFormClosed(e);
-            Brightness.Changed -= OnBrightnessChanged;
-            try { if (tick != null) { tick.Stop(); tick.Dispose(); } } catch { }
-            if (backdrop != null) { backdrop.Dispose(); backdrop = null; }
-            if (backdropSharp != null) { backdropSharp.Dispose(); backdropSharp = null; }
+            if (disposing)
+            {
+                closing = true;
+                Brightness.Changed -= OnBrightnessChanged;
+                if (tick != null) { tick.Dispose(); tick = null; }
+                LiquidGlass.ReleaseBackdrop(ref backdrop, ref backdropSharp);
+            }
+            base.Dispose(disposing);
         }
 
         // Headless render used by "--cc-shot <png>" while iterating on the layout.

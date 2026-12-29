@@ -3,7 +3,6 @@
 // sheets are the same surface seen from two doors.
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -37,7 +36,8 @@ namespace VineDock
 
         readonly float s;
         readonly Dictionary<string, Rectangle> hits = new Dictionary<string, Rectangle>();
-        readonly Point anchor;
+        readonly DisplayModes.Display display;
+        readonly string device;
 
         Bitmap backdrop;
         Timer tick;
@@ -55,8 +55,8 @@ namespace VineDock
         int bright = -1;
         bool darkOn, nightOn;
         DisplayModes.Mode cur;
-        List<int> rates = new List<int>();
-        List<DisplayModes.Mode> modes = new List<DisplayModes.Mode>();
+        readonly List<int> rates = new List<int>();
+        readonly List<DisplayModes.Mode> modes = new List<DisplayModes.Mode>();
 
         Rectangle rBright, rTrack, rDark, rNight, rHzCard, rResCard;
         readonly Rectangle[] rHz = new Rectangle[3];
@@ -66,7 +66,9 @@ namespace VineDock
 
         public DisplayPanel(Point anchor)
         {
-            this.anchor = anchor;
+            Screen screen = Screen.FromPoint(anchor);
+            device = screen.DeviceName;
+            display = new DisplayModes.Display(device);
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             TopMost = true;
@@ -81,7 +83,7 @@ namespace VineDock
             try { Theme.Refresh(); } catch { }
             lightSeen = Theme.Light;
 
-            Rectangle area = Screen.FromPoint(anchor).WorkingArea;
+            Rectangle area = screen.WorkingArea;
             int x = anchor.X - Width / 2;
             if (x < area.Left) x = area.Left;
             if (x + Width > area.Right) x = area.Right - Width;
@@ -186,44 +188,20 @@ namespace VineDock
             bool d = darkOn, n = nightOn;
             try { d = DarkMode.IsOn(); } catch { }
             try { bool? v = NightLight.IsOn(); n = v.HasValue && v.Value; } catch { }
-            DisplayModes.Mode c = cur;
-            try { c = DisplayModes.Current(); } catch { }
+            DisplayModes.Mode c = display.Read(false);
+            bool modeChanged = force || !c.Matches(cur);
 
-            bool changed = force || themeChanged || d != darkOn || n != nightOn ||
-                c.Width != cur.Width || c.Height != cur.Height || c.Hz != cur.Hz;
+            bool changed = modeChanged || themeChanged || d != darkOn || n != nightOn;
             if (b >= 0 && b != bright) { bright = b; changed = true; }
 
             darkOn = d; nightOn = n; cur = c;
-            if (changed)
-            {
-                Rebuild();
-                Invalidate();
-            }
+            if (modeChanged) Rebuild();
+            if (changed) Invalidate();
         }
 
-        // Refresh rates and resolutions come from the current display, so a 144 Hz panel offers 144 and a 4K
-        // panel offers 4K first -- nothing here is a fixed list that would be wrong on someone else's machine.
         void Rebuild()
         {
-            var all = new List<int>();
-            try { all = DisplayModes.Rates(cur.Width, cur.Height); } catch { }
-            var pick = new List<int>();
-            if (all.Count <= 3) pick.AddRange(all);
-            else
-            {
-                if (cur.Hz > 0) pick.Add(cur.Hz);
-                for (int i = all.Count - 1; i >= 0 && pick.Count < 3; i--) if (!pick.Contains(all[i])) pick.Add(all[i]);
-                pick.Sort();
-            }
-            if (pick.Count == 0 && cur.Hz > 0) pick.Add(cur.Hz);
-            rates = pick;
-
-            var list = new List<DisplayModes.Mode>();
-            try { list = DisplayModes.List(); } catch { }
-            var rows = new List<DisplayModes.Mode>();
-            for (int i = 0; i < list.Count && rows.Count < 3; i++) rows.Add(list[i]);
-            modes = rows;
-
+            DisplayModes.Choices(cur,display.Supported(),modes,rates);
             hits.Remove("hz0"); hits.Remove("hz1"); hits.Remove("hz2");
             for (int i = 0; i < rates.Count && i < 3; i++) hits["hz" + i] = rHz[i];
             hits.Remove("res0"); hits.Remove("res1"); hits.Remove("res2");
@@ -235,7 +213,7 @@ namespace VineDock
             beat++;
             if (closing) return;
             PollInput();
-            if (beat % 40 == 1) PollAll(false);
+            if (!closing && beat % 40 == 1) PollAll(false);
         }
 
         void PollInput()
@@ -247,28 +225,13 @@ namespace VineDock
             escWas = esc;
 
             bool down = (GetAsyncKeyState(0x01) & 0x8000) != 0;
-            // Edge, not level: downWas has to carry the previous frame's state, or a single press repeats every
-            // 33 ms tick and one click flips a switch several times.
-            bool edge = down && !downWas;
-            if (!primed) { primed = true; edge = false; }
-            downWas = down;
-            if (edge && unchecked(Environment.TickCount - openedAt) > 280)
-            {
-                if (!Bounds.Contains(screen)) { ClosePanel(); return; }
-                Point p = PointToClient(screen);
-                if (rTrack.Contains(p) || hits["bright"].Contains(p)) { dragging = true; SetBright(p.X); }
-                else if (rDark.Contains(p)) ToggleDark();
-                else if (rNight.Contains(p)) ToggleNight();
-                else
-                {
-                    for (int i = 0; i < rates.Count && i < 3; i++)
-                        if (rHz[i].Contains(p)) { SetRate(rates[i]); return; }
-                    for (int i = 0; i < modes.Count && i < 3; i++)
-                        if (rRes[i].Contains(p)) { SetMode(modes[i]); return; }
-                }
-            }
-            if (!down) dragging = false;
-            else if (dragging) SetBright(PointToClient(screen).X);
+            // Poll only for dismissal outside this no-activate sheet. Short
+            // clicks inside must not be lost between timer ticks.
+            if (primed && down && !downWas && !dragging && !Bounds.Contains(screen) &&
+                unchecked(Environment.TickCount-openedAt)>280) { ClosePanel(); return; }
+            primed=true;
+            downWas=down;
+            if (!down) dragging=false;
 
             string old = hover;
             hover = "";
@@ -278,6 +241,44 @@ namespace VineDock
                 foreach (var kv in hits) if (kv.Value.Contains(p)) { hover = kv.Key; break; }
             }
             if (hover != old) Invalidate();
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left || closing) return;
+            dragging = rTrack.Contains(e.Location) || hits["bright"].Contains(e.Location);
+            if (dragging) SetBright(e.X);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (dragging && e.Button==MouseButtons.Left && !closing) SetBright(e.X);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (e.Button==MouseButtons.Left) dragging=false;
+        }
+
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            base.OnMouseClick(e);
+            if (closing || dragging || e.Button!=MouseButtons.Left) return;
+            if (rDark.Contains(e.Location)) { ToggleDark(); return; }
+            if (rNight.Contains(e.Location)) { ToggleNight(); return; }
+            for (int i=0;i<rates.Count;i++)
+                if (rHz[i].Contains(e.Location))
+                {
+                    var target=cur;
+                    target.Hz=rates[i];
+                    SetMode(target);
+                    return;
+                }
+            for (int i=0;i<modes.Count && i<rRes.Length;i++)
+                if (rRes[i].Contains(e.Location)) { SetMode(modes[i]); return; }
         }
 
         void SetBright(int x)
@@ -309,31 +310,42 @@ namespace VineDock
             try { NightLight.Set(want); } catch { }
         }
 
-        void SetRate(int hz)
+        void SetMode(DisplayModes.Mode mode)
         {
-            if (hz == cur.Hz) return;
-            var m = new DisplayModes.Mode { Width = cur.Width, Height = cur.Height, Hz = hz };
-            bool ok = false;
-            try { ok = DisplayModes.Apply(m); } catch { }
-            if (ok) { cur = m; Rebuild(); Invalidate(); }
-        }
-
-        // Switching resolution resizes the desktop under this sheet, so the sheet leaves instead of trying to
-        // re-anchor itself on a screen that just changed shape.
-        void SetMode(DisplayModes.Mode m)
-        {
-            if (m.Width == cur.Width && m.Height == cur.Height) return;
-            bool ok = false;
-            try { ok = DisplayModes.Apply(m); } catch { }
-            if (ok) ClosePanel();
+            if (mode.Matches(cur)) return;
+            // Display changes can close or relocate every flyout. Retire this one
+            // before the driver call, outside the confirmation's modal message loop.
+            ClosePanel();
+            try
+            {
+                string problem=DisplayModes.Apply(display,cur,mode,live=>DisplayModes.Confirm(device,live));
+                if (problem!=null)
+                    MessageBox.Show(problem,"VineDock · 显示设置",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+            }
+            catch (Exception ex)
+            {
+                Program.Log(ex);
+                MessageBox.Show("切换失败，请在 Windows 显示设置中核对当前模式。","VineDock · 显示设置",
+                    MessageBoxButtons.OK,MessageBoxIcon.Warning);
+            }
         }
 
         public void ClosePanel()
         {
             if (closing) return;
-            closing = true;
-            try { tick.Stop(); tick.Dispose(); } catch { }
+            closing=true;
             Close();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                closing=true;
+                if (tick!=null) { tick.Dispose(); tick=null; }
+                if (backdrop!=null) { backdrop.Dispose(); backdrop=null; }
+            }
+            base.Dispose(disposing);
         }
 
         // ------------------------------------------------------------------ paint
@@ -394,7 +406,7 @@ namespace VineDock
         void PaintHead(Graphics g)
         {
             Txt(g, "显示器", fTitle, R(20, 14, 160, 26), Ink, 0);
-            string info = cur.Width + "×" + cur.Height + (cur.Hz > 0 ? " · " + cur.Hz + "Hz" : "");
+            string info = cur.Valid ? cur.Label + (cur.Hz>1 ? " · " + cur.Hz + " Hz" : "") : "显示器不可用";
             Txt(g, info, fSub, R(DW - 200, 18, 180, 20), Sub, 2);
         }
 
@@ -487,12 +499,12 @@ namespace VineDock
         void PaintModes(Graphics g)
         {
             Card(g, rResCard, false);
-            Txt(g, "缩放与分辨率（点击直接切换）", fSub, new Rectangle(rResCard.X + V(14), rResCard.Y + V(6), rResCard.Width - V(28), V(18)), Sub, 0);
+            Txt(g, "分辨率（点击预览，确认后保留）", fSub, new Rectangle(rResCard.X + V(14), rResCard.Y + V(6), rResCard.Width - V(28), V(18)), Sub, 0);
             for (int i = 0; i < modes.Count && i < 3; i++)
             {
                 Rectangle rc = rRes[i];
                 DisplayModes.Mode m = modes[i];
-                bool on = m.Width == cur.Width && m.Height == cur.Height;
+                bool on = m.SameSize(cur);
                 if (on)
                 {
                     using (var b = new SolidBrush(Color.FromArgb(Theme.Light ? 120 : 28, Accent.R, Accent.G, Accent.B)))
@@ -504,8 +516,9 @@ namespace VineDock
                         g.FillRectangle(b, rc);
                 }
 
-                string label = m.Width + " × " + m.Height;
-                if (on) label += "（原生默认）";
+                string label = m.Label;
+                if (on) label += "（当前）";
+                else if (m.Hz>1 && m.Hz!=cur.Hz) label += " · " + m.Hz + " Hz";
                 Txt(g, label, fRow, new Rectangle(rc.X + V(8), rc.Y, rc.Width - V(40), rc.Height), on ? Accent : Ink, 0);
                 if (on) DrawCheck(g, new Rectangle(rc.Right - V(26), rc.Y + V(10), V(14), V(14)), Accent);
             }

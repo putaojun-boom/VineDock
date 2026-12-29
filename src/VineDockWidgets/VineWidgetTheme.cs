@@ -44,7 +44,8 @@ namespace VineDock
             ApplyDockChoice(SetUi.ThemeSetting());
         }
 
-        // Settings card -> widget cards and desktop board.
+        // Sync the preference only. Painting here would rebuild the board before
+        // Theme.Refresh publishes the same change to the desktop.
         public static void ApplyDockChoice(string dockTheme)
         {
             string widgetTheme = ToWidget(dockTheme);
@@ -54,7 +55,13 @@ namespace VineDock
                     VineWidget.Config.SetTheme(widgetTheme);
             }
             catch (Exception ex) { Program.Log("Widget theme read: " + ex.Message); }
-            try { VineWidget.Program.Apply(); } catch (Exception ex) { Program.Log("Widget theme apply: " + ex.Message); }
+        }
+
+        public static void Repaint()
+        {
+            var board = VineWidget.Program.Board;
+            if (GameMode.On || board == null || board.IsDisposed || !board.Visible) return;
+            try { board.Render(); } catch (Exception ex) { Program.Log("Widget theme paint: " + ex.Message); }
         }
 
         // Widget theme card -> @theme, which refreshes Settings and every dock menu.
@@ -64,13 +71,8 @@ namespace VineDock
             {
                 string dockTheme = ToDock(widgetTheme);
                 SetCfg.Set("theme", dockTheme, false);
-                // Flip the Settings palette in the same tick; ReapplyTheme only defers it.
-                SetUi.Apply(dockTheme);
-                try { VineWidget.Config.SetTheme(VineWidgetTheme.ToWidget(dockTheme)); } catch { }
-                try { VineWidget.Config.Save(); } catch { }
+                ApplyDockChoice(dockTheme);
                 SettingsForm.ReapplyTheme();
-                try { if (DockForm.Instance != null) DockForm.Instance.Invalidate(); } catch { }
-                try { VineWidget.Program.Apply(); } catch { }
             }
             catch (Exception ex) { Program.Log("Dock theme apply: " + ex.Message); }
         }

@@ -5,19 +5,10 @@ using System.Windows.Forms;
 
 namespace VineDock
 {
-    // The single authority for window stacking.
-    //
-    // Every surface used to raise itself from its own timer: the dock and the top bar from
-    // the 2 s watchdog, the island every 900 ms, the screenshot overlay every 450 ms. Any
-    // two of them undid each other on the next tick, and every reversal made Windows
-    // recomposite the translucent layers, so the screen visibly flashed while a screenshot
-    // was open. The fix is not another timer: a window states the layer it belongs to and
-    // this class decides the order once, refusing to lift a window past a visible window of
-    // a higher layer.
+    // A visible higher layer takes precedence over a lower window's raise request.
     internal static class ZOrder
     {
         internal const int LayerDock = 100;    // the dock
-        internal const int LayerPopup = 200;   // menus, panels, previews
         internal const int LayerOverlay = 300; // launchpad, screenshot overlay
         internal const int LayerChrome = 400;  // the top bar: stays above the launchpad
 
@@ -87,94 +78,44 @@ namespace VineDock
         [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
         static extern int GetWindowLong(IntPtr hwnd, int index);
 
-        sealed class Slot
-        {
-            internal int Layer = LayerDock;
-            internal int Seq;
-        }
+        static readonly Dictionary<Form, int> layers = new Dictionary<Form, int>();
 
-        static readonly Dictionary<Form, Slot> slots = new Dictionary<Form, Slot>();
-        static readonly List<Form> pending = new List<Form>();
-        static int seq;
-
-        // Which layer a window belongs to. Called once, when the window is created.
         internal static void Assign(Form f, int layer)
         {
-            if (f == null) return;
-            Slot s;
-            if (!slots.TryGetValue(f, out s)) slots[f] = s = new Slot { Seq = ++seq };
-            s.Layer = layer;
+            if (f == null || f.IsDisposed) return;
+            if (!layers.ContainsKey(f)) f.Disposed += WindowDisposed;
+            layers[f] = layer;
+        }
+
+        static void WindowDisposed(object sender, EventArgs e)
+        {
+            Forget((Form)sender);
         }
 
         internal static void Forget(Form f)
         {
-            if (f == null) return;
-            slots.Remove(f);
-            pending.Remove(f);
+            if (f != null && layers.Remove(f)) f.Disposed -= WindowDisposed;
         }
 
-        static int LayerOf(Form f)
+        internal static void KeepOnTop(Form f)
         {
-            Slot s;
-            return slots.TryGetValue(f, out s) ? s.Layer : LayerDock;
-        }
-
-        // A window that never called Assign belongs to no layer here, which means it manages
-        // its own placement as it always did: it sorts last so it stays above the layers.
-        static int SeqOf(Form f)
-        {
-            Slot s;
-            return slots.TryGetValue(f, out s) ? s.Seq : int.MaxValue;
-        }
-
-        // "This window belongs on top." Recorded here, applied by Settle.
-        internal static void Need(Form f)
-        {
-            if (f == null || f.IsDisposed) return;
-            if (!pending.Contains(f)) pending.Add(f);
-        }
-
-        internal static void Settle()
-        {
-            if (pending.Count == 0) return;
-            if (ScreenCapture.Capturing) { pending.Clear(); return; }
-
-            int ceiling = int.MinValue;
-            foreach (var kv in slots)
+            if (f == null || f.IsDisposed || !f.IsHandleCreated || !f.Visible || ScreenCapture.Capturing) return;
+            int wanted;
+            if (!layers.TryGetValue(f, out wanted)) wanted = LayerDock;
+            foreach (var slot in layers)
             {
-                Form g = kv.Key;
-                if (g == null || g.IsDisposed || !g.IsHandleCreated || !g.Visible) continue;
-                // A small island must not prevent the bar itself from being raised.
-                if(kv.Value.Layer==LayerIsland)continue;
-                if (kv.Value.Layer > ceiling) ceiling = kv.Value.Layer;
+                // The small island must not prevent the bar itself from being raised.
+                if (slot.Value <= wanted || slot.Value == LayerIsland) continue;
+                Form other = slot.Key;
+                if (!other.IsDisposed && other.IsHandleCreated && other.Visible) return;
             }
-
-            int wanted = int.MinValue;
-            for (int i = pending.Count - 1; i >= 0; i--)
-            {
-                Form f = pending[i];
-                if (f == null || f.IsDisposed || !f.IsHandleCreated) { pending.RemoveAt(i); continue; }
-                int l = LayerOf(f);
-                if (l > wanted) wanted = l;
-            }
-            if (wanted == int.MinValue || wanted < ceiling) { pending.Clear(); return; }
-
-            var act = new List<Form>(pending.Count);
-            for (int i = 0; i < pending.Count; i++)
-            {
-                Form f = pending[i];
-                if (f != null && !f.IsDisposed && f.IsHandleCreated && LayerOf(f) == wanted) act.Add(f);
-            }
-            pending.Clear();
-            act.Sort((a, b) => SeqOf(a).CompareTo(SeqOf(b)));
-            for (int i = 0; i < act.Count; i++) Raise(act[i]);
+            Raise(f);
         }
 
         // Puts a window on top without moving or activating it, and does nothing at all when
         // it is already there: a needless call is one more recomposition of the layers below.
         static void Raise(Form f)
         {
-            if (f == null || !f.IsHandleCreated || !f.Visible) return;
             if(f is TopBar){StackBar(f.Handle);return;}
             bool topmost = (GetWindowLong(f.Handle, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
             if(topmost && Above(f.Handle)==IntPtr.Zero)return;

@@ -11,75 +11,110 @@ using Microsoft.Win32;
 
 namespace VineDock
 {
-    static class AccountPic
+    sealed class AccountPic : IDisposable
     {
-        static Bitmap src;                       // square source, null when none
-        static readonly Dictionary<int, Bitmap> sized = new Dictionary<int, Bitmap>();
-        static readonly object gate = new object();
-        static int started;
+        readonly object gate = new object();
         static readonly string CacheFile = Path.Combine(AppPaths.DataDir, "avatar.png");
+        Bitmap source, thumbnail;
+        bool disposed;
 
-        // Starts loading once; onReady fires (on a pool thread) when a picture becomes available.
-        public static void Start(Action onReady)
+        internal void Start(Action ready)
         {
-            if (Interlocked.Exchange(ref started, 1) == 1) return;
-            ThreadPool.QueueUserWorkItem(_ =>
-            {
+            ThreadPool.QueueUserWorkItem(delegate {
                 try
                 {
-                    Bitmap cached = Load(CacheFile);
-                    if (cached != null) { Set(cached); onReady(); }
-                    Bitmap fresh = FindSystemPicture();
-                    if (fresh != null)
+                    using (Bitmap cached = Load(CacheFile))
+                        if (cached != null && Replace(cached)) ready();
+                    using (Bitmap fresh = FindSystemPicture())
                     {
-                        Set(fresh); onReady();
-                        try { Directory.CreateDirectory(AppPaths.DataDir); using (var c = new Bitmap(fresh)) c.Save(CacheFile, System.Drawing.Imaging.ImageFormat.Png); } catch { }
+                        if (fresh == null || !Replace(fresh)) return;
+                        ready();
+                        Directory.CreateDirectory(AppPaths.DataDir);
+                        using (var copy = new Bitmap(fresh))
+                            copy.Save(CacheFile, System.Drawing.Imaging.ImageFormat.Png);
                     }
                 }
-                catch { }
+                catch (Exception ex) { Program.Log(ex); }
             });
         }
 
-        static void Set(Bitmap b) { lock (gate) { src = b; foreach (var v in sized.Values) v.Dispose(); sized.Clear(); } }
-
-        // Circle-cropped bitmap at px x px, or null (caller falls back to the glyph).
-        public static Bitmap Get(int px)
+        // Retain only a small square for re-scaling. 18 logical pixels at 200% DPI
+        // and 200% bar scale need at most 72 physical pixels.
+        internal bool Replace(Bitmap picture)
         {
+            int size = picture.Width;
+            while (size / 2 >= 72) size /= 2;
+            Bitmap reduced = Resize(picture, size, false);
             lock (gate)
             {
-                if (src == null) return null;
-                Bitmap r;
-                if (sized.TryGetValue(px, out r)) return r;
-                Bitmap cur = src; int w = cur.Width; bool own = false;
-                while (w / 2 >= px) { w /= 2; cur = Scale(cur, w, own); own = true; }
-                var o = new Bitmap(px, px, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-                using (var g = Graphics.FromImage(o))
-                {
-                    g.SmoothingMode = SmoothingMode.AntiAlias;
-                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                    using (var gp = new GraphicsPath()) { gp.AddEllipse(0, 0, px, px); g.SetClip(gp); }
-                    g.DrawImage(cur, new Rectangle(0, 0, px, px), 0, 0, cur.Width, cur.Height, GraphicsUnit.Pixel, Attr());
-                }
-                if (own) cur.Dispose();
-                sized[px] = o; return o;
+                if (disposed) { reduced.Dispose(); return false; }
+                ReleaseImages();
+                source = reduced;
+                return true;
             }
         }
 
-        static System.Drawing.Imaging.ImageAttributes Attr()
-        { var a = new System.Drawing.Imaging.ImageAttributes(); a.SetWrapMode(WrapMode.TileFlipXY); return a; }
-
-        static Bitmap Scale(Bitmap b, int w, bool disposeSrc)
+        // The worker can swap pictures during a paint. Never return a bitmap
+        // to a caller that could still be drawing it after we release the lock.
+        internal bool Draw(Graphics g, RectangleF bounds, int pixels)
         {
-            var o = new Bitmap(w, w, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-            using (var g = Graphics.FromImage(o))
+            lock (gate)
             {
-                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                g.DrawImage(b, new Rectangle(0, 0, w, w), 0, 0, b.Width, b.Height, GraphicsUnit.Pixel, Attr());
+                if (source == null) return false;
+                if (thumbnail == null || thumbnail.Width != pixels)
+                {
+                    Bitmap next = Resize(source, pixels, true);
+                    if (thumbnail != null) thumbnail.Dispose();
+                    thumbnail = next;
+                }
+                InterpolationMode previous = g.InterpolationMode;
+                try
+                {
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.DrawImage(thumbnail, bounds);
+                }
+                finally { g.InterpolationMode = previous; }
+                return true;
             }
-            if (disposeSrc) b.Dispose();
-            return o;
+        }
+
+        void ReleaseImages()
+        {
+            if (thumbnail != null) thumbnail.Dispose();
+            if (source != null) source.Dispose();
+            thumbnail = source = null;
+        }
+
+        public void Dispose()
+        {
+            lock (gate) { disposed = true; ReleaseImages(); }
+        }
+
+        static Bitmap Resize(Bitmap picture, int pixels, bool circle)
+        {
+            var result = new Bitmap(pixels, pixels, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            try
+            {
+                using (var g = Graphics.FromImage(result))
+                using (var attr = new System.Drawing.Imaging.ImageAttributes())
+                {
+                    attr.SetWrapMode(WrapMode.TileFlipXY);
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    if (circle)
+                    {
+                        using (var path = new GraphicsPath())
+                        {
+                            path.AddEllipse(0, 0, pixels, pixels);
+                            g.SetClip(path);
+                        }
+                    }
+                    g.DrawImage(picture, new Rectangle(0, 0, pixels, pixels), 0, 0,
+                        picture.Width, picture.Height, GraphicsUnit.Pixel, attr);
+                }
+                return result;
+            }
+            catch { result.Dispose(); throw; }
         }
 
         // Loads a file into a centered-square bitmap.
@@ -108,7 +143,8 @@ namespace VineDock
             var paths = new List<string>();
             try
             {
-                string sid = WindowsIdentity.GetCurrent().User.Value;
+                string sid;
+                using (var identity = WindowsIdentity.GetCurrent()) sid = identity.User.Value;
                 using (var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users\" + sid))
                     if (k != null)
                         foreach (string n in k.GetValueNames().Where(x => x.StartsWith("Image")).OrderByDescending(x => x.Length).ThenByDescending(x => x))

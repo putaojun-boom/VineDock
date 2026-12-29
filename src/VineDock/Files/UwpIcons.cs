@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
@@ -13,9 +12,7 @@ namespace VineDock
     // package logo from AppxManifest.xml so the launchpad looks the same on every PC.
     static class UwpIcons
     {
-        static readonly Dictionary<string, Bitmap> cache = new Dictionary<string, Bitmap>(StringComparer.OrdinalIgnoreCase);
-        static readonly object gate = new object();
-
+        // Return an owned bitmap. The launchpad consumes it when building the cached tile.
         public static Bitmap Load(string aumid, int size)
         {
             if (string.IsNullOrWhiteSpace(aumid)) return null;
@@ -25,18 +22,8 @@ namespace VineDock
                 aumid = aumid.Substring(prefix.Length);
             if (aumid.IndexOf('!') < 0) return null;
 
-            string key = aumid + "|" + size;
-            lock (gate)
-            {
-                Bitmap hit;
-                if (cache.TryGetValue(key, out hit)) return hit;
-            }
-
-            Bitmap bmp = null;
-            try { bmp = Resolve(aumid, size); }
-            catch { bmp = null; }
-            lock (gate) cache[key] = bmp;
-            return bmp;
+            try { return Resolve(aumid, size); }
+            catch { return null; }
         }
 
         static Bitmap Resolve(string aumid, int size)
@@ -55,7 +42,8 @@ namespace VineDock
                     {
                         using (Icon ico = Icon.ExtractAssociatedIcon(exe))
                         {
-                            if (ico != null) return Scale(ico.ToBitmap(), size);
+                            if (ico != null)
+                                using (var source = ico.ToBitmap()) return Scale(source, size);
                         }
                     }
                 }

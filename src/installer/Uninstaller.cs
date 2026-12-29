@@ -480,18 +480,6 @@ namespace VineDockUninstaller
                 try { if(Directory.Exists(path) && (File.GetAttributes(path)&FileAttributes.ReparsePoint)==0) Directory.Delete(path,false); } catch {}
             }
         }
-        static void ClearReadOnly(string dir)
-        {
-            try
-            {
-                foreach (string f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
-                {
-                    try { File.SetAttributes(f, FileAttributes.Normal); } catch { }
-                }
-            }
-            catch { }
-        }
-
         static void DeleteAppData()
         {
             string roaming = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), AppName);

@@ -48,6 +48,9 @@ namespace VineDock {
             return (code==2 && changed==active) || ((code==4 || code==0x8004) && changed!=active);
         }
         void QueueFocusCheck(int code, IntPtr changed){
+            layerCheckAt=null;
+            if (!sessionPaused && !GameMode.On && animTimer.Enabled && animTimer.Interval > 50 && ShowDockOn)
+                animTimer.Interval=16;
             secondCheck=true;
             // Shell notifications can arrive in a burst while Explorer is still
             // destroying a window. Read the actual foreground on the next UI turn.

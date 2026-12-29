@@ -31,11 +31,8 @@ namespace VineDock
 
 			public Rectangle IconRect;
 
-
-
 			public bool IsFile;
             public Action QuickAction;
-
 
 			public string Shown
 			{
@@ -88,6 +85,8 @@ namespace VineDock
 
 	
 		private static MissionControl current;
+		private static int iconGeneration, iconRevision;
+		private int renderedRevision = -1;
 
 		private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
 
@@ -103,7 +102,6 @@ namespace VineDock
 
 		private readonly Font smallFont = Typography.Caption();
 
-
 		private readonly Font searchFont = Typography.Text(12f);
 
 		private readonly Font pillFont = Typography.Text(16f);
@@ -112,26 +110,15 @@ namespace VineDock
 
 		private IntPtr previousForeground;
 
-		private bool hold;
-
-		private long spareBorn;
-
-		private static MissionControl spare;
-
-
-
 		private readonly List<Tile> allTiles = new List<Tile>();
 
 		private List<Tile> tiles = new List<Tile>();
 
 		private static readonly Dictionary<string, Bitmap> tileIconCache = new Dictionary<string, Bitmap>(StringComparer.OrdinalIgnoreCase);
 
-		private static readonly HashSet<string> iconsFailed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
 		private static readonly HashSet<string> iconsLoading = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
 		private readonly Dictionary<string, Bitmap> exeIcons = new Dictionary<string, Bitmap>(StringComparer.OrdinalIgnoreCase);
-
 
 		// 我的软件 / 系统自带 tabs are optional now: the "..." menu and Settings toggle this on demand.
 		private static bool SplitEnabled()
@@ -179,25 +166,7 @@ namespace VineDock
 
 		private double fadeGoal = 1.0;
 
-		private long tTrig;
-
-		private long tShot;
-
-		private long tBuilt;
-
-		private long tTiles;
-
-		private long tLay;
-
 		private long tRend;
-
-		private bool firstLogged;
-
-		private int riseMax = -1;
-
-		private readonly double[] animDt = new double[128];
-
-		private int animN;
 
 		private Spring scroll = new Spring(0.0);
 
@@ -222,6 +191,7 @@ namespace VineDock
 		private int hover = -1;
 
 		private Rectangle hoverDirty;
+		private bool gridUpdatePending;
 
 		private bool hoverAction;
 
@@ -243,7 +213,6 @@ namespace VineDock
 
 		private Point dragStart;
 
-
 		private Tile dragSource;
 
 		private Tile dropTile;
@@ -253,10 +222,6 @@ namespace VineDock
 		private Point dragPoint;
 
 		private readonly ImageAttributes ghostAttr = MakeGhostAttributes();
-
-		private bool prewarmCtor;
-
-		private Thread pendingLoader;
 
 		private static readonly string[] SystemNames = new string[35]
 		{
@@ -287,36 +252,6 @@ namespace VineDock
 		private readonly List<Rectangle> chipRects = new List<Rectangle>();
 
 		
-		private long pBg;
-
-		private long pBlit;
-
-		private long pPresent;
-
-		private long pMask;
-
-		private long pTiles;
-
-		private int perfSmall;
-
-		private int perfFull;
-
-		private long perfArea;
-
-		private long pEnsure;
-
-		private long pHover;
-
-		private long tHoverQ;
-
-		private double latSum;
-
-		private double latMax;
-
-		private int latN;
-
-		private int perfLatN;
-
 		private Rectangle caretRect;
 
 		private Rectangle caretBox;
@@ -325,33 +260,56 @@ namespace VineDock
 
 		private Bitmap caretPatch;
 
-		private int lastTrimTick;
-
-		private string stepLog = "";
-
-		private int nRender;
-
-		private long tFirstPres;
-
 		private string rdbg;
-
-		private Bitmap glassComp;
-
-		private Bitmap deskBlur;
 
 		private static readonly Color PanelTint = Color.FromArgb(96, 36, 38, 48);
 
 		private Bitmap pendingShot;
 
-		// Full-screen picture taken before this overlay appears. Window tiles are cropped out of it instead of asking each
-		// app to draw itself through PrintWindow, which is what used to leave Chromium/CEF/Qt windows white or black.
-		private Bitmap cardShot;
+		private Task<GlassFrame> blurTask;
+		private GlassFrame glass;
+		private Bitmap deskBlur { get { return glass == null ? null : glass.Blur; } }
+		private Bitmap glassComp { get { return glass.Composite; } }
 
-		private Bitmap glassPre;
+		// Only the UI takes a finished frame. Closing before delivery transfers
+		// disposal to a continuation, without keeping the form alive or blocking it.
+		internal sealed class GlassFrame : IDisposable
+		{
+			internal readonly Bitmap Blur, Composite;
+			internal GlassFrame(Bitmap blur, Rectangle region)
+			{
+				Blur = blur;
+				try { Composite = ComposeGlass(blur, region); }
+				catch { blur.Dispose(); throw; }
+			}
+			public void Dispose()
+			{
+				Composite.Dispose();
+				Blur.Dispose();
+			}
 
-		private Task<Bitmap> blurTask;
+			internal static void ReleaseWhenReady(Task<GlassFrame> task)
+			{
+				task.ContinueWith(done => {
+					if (done.IsFaulted) Program.Log(done.Exception.GetBaseException());
+					else if (!done.IsCanceled) done.Result.Dispose();
+				}, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+			}
+		}
 
 		private static Bitmap sGrid;
+		internal static bool KeepGrid(Size size)
+		{
+			return (long)size.Width * size.Height * 4 <= 8 * 1024 * 1024;
+		}
+
+		internal static void ClearSavedGrid()
+		{
+			if (sGrid != null) sGrid.Dispose();
+			sGrid = null;
+			sGridIcons = null;
+			sGridStamp = 0;
+		}
 
 		private static int sGridStamp;
 
@@ -367,8 +325,6 @@ namespace VineDock
 
 	
 		private static readonly Color GridBackground = Color.FromArgb(0, 0, 0, 0);
-
-		private readonly Dictionary<string, Bitmap> sizedIcons = new Dictionary<string, Bitmap>();
 
 		private MenuPopup tileMenu;
 
@@ -516,17 +472,6 @@ namespace VineDock
 			}
 		}
 
-		private static string PinKey(Tile t)
-		{
-			return t.Target;
-		}
-
-		[DllImport("user32.dll")]
-		private static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
-
-		[DllImport("user32.dll")]
-		private static extern bool GetWindowRect(IntPtr hwnd, out Win32.RECT rect);
-
 		private static double Quart(double t)
 		{
 			t = 1.0 - Math.Max(0.0, Math.Min(1.0, t));
@@ -553,40 +498,11 @@ namespace VineDock
 				}
 				return;
 			}
-			long timestamp = Stopwatch.GetTimestamp();
-			MissionControl missionControl = spare;
-			spare = null;
-			if (missionControl != null && (missionControl.IsDisposed || Environment.TickCount - missionControl.spareBorn > 300000 || missionControl.Bounds != DockForm.DockScreen.Bounds))
-			{
-				try
-				{
-					missionControl.Close();
-				}
-				catch
-				{
-				}
-				missionControl = null;
-			}
-			if (missionControl != null)
-			{
-				current = missionControl;
-				missionControl.WakeFromSpare(timestamp);
-			}
-			else
-			{
-				current = new MissionControl();
-			}
-			current.tTrig = timestamp;
+			current = new MissionControl();
 			current.Show();
-			long timestamp2 = Stopwatch.GetTimestamp();
 			WinUtil.Focus(current.Handle);
-			long timestamp3 = Stopwatch.GetTimestamp();
 			current.Activate();
-			long timestamp4 = Stopwatch.GetTimestamp();
 			RaiseChrome();
-			long timestamp5 = Stopwatch.GetTimestamp();
-			double num = (double)Stopwatch.Frequency / 1000.0;
-			current.stepLog = string.Format(" T[show {0:0} focus {1:0} activate {2:0} chrome {3:0}]", (double)(timestamp2 - timestamp) / num, (double)(timestamp3 - timestamp2) / num, (double)(timestamp4 - timestamp3) / num, (double)(timestamp5 - timestamp4) / num);
 		}
 
 		private static void RaiseChrome()
@@ -683,11 +599,9 @@ namespace VineDock
 			catch { }
 		}
 
-		private MissionControl(bool prewarm = false)
+		private MissionControl()
 		{
-			hold = prewarm;
-			prewarmCtor = prewarm;
-			previousForeground = (prewarm ? IntPtr.Zero : Win32.GetForegroundWindow());
+			previousForeground = Win32.GetForegroundWindow();
 			backdrop.AlwaysOnTop = true;
 			base.TopMost = true;
 			ZOrder.Assign(this, ZOrder.LayerOverlay);
@@ -695,152 +609,43 @@ namespace VineDock
 			base.ShowInTaskbar = false;
 			base.StartPosition = FormStartPosition.Manual;
 			base.Bounds = DockForm.DockScreen.Bounds;
-			blurTask = null;
-			if (!prewarm)
-			{
-				try
-				{
-					Bitmap image = new Bitmap(base.Width, base.Height, PixelFormat.Format32bppPArgb);
-					using (Graphics graphics = Graphics.FromImage(image))
-					{
-						graphics.CopyFromScreen(base.Bounds.Location, Point.Empty, base.Bounds.Size);
-					}
-					pendingShot = image;
-					try { cardShot = new Bitmap(image); } catch { cardShot = null; }
-				}
-				catch
-				{
-					blurTask = null;
-				}
-			}
-			tShot = Stopwatch.GetTimestamp();
+			pendingShot = CaptureDesktop(Bounds);
 			Stopwatch stopwatch = Stopwatch.StartNew();
 			BuildTiles();
 			Program.Slow("MC BuildTiles", stopwatch);
-			tTiles = Stopwatch.GetTimestamp();
 			stopwatch.Restart();
 			LayoutAll();
 			Program.Slow("MC LayoutAll", stopwatch);
-			tLay = Stopwatch.GetTimestamp();
-			deskBlur = null;
-			if (glassComp != null)
-			{
-				glassComp.Dispose();
-				glassComp = null;
-			}
-			tBuilt = Stopwatch.GetTimestamp();
 			caretTimer.Interval = 55;
 			caretTimer.Tick += delegate
 			{
 				PulseCaret();
 			};
-			if (!prewarm)
-			{
-				caretTimer.Start();
-			}
+			caretTimer.Start();
 			AllowDrop = true;
 			vsync = new VsyncDriver(this, Step);
 			timer.Interval = 8;
-			timer.Tick += delegate
-			{
-				if (!hold)
-				{
-					Step();
-				}
-			};
+			timer.Tick += delegate { Step(); };
 			clock.Reset();
-			if (prewarm)
-			{
-				spareBorn = Environment.TickCount;
-				stopwatch.Restart();
-				IntPtr handle = base.Handle;
-				Program.Slow("MC Handle", stopwatch);
-				dirty = false;
-				prewarmCtor = false;
-				if (pendingLoader != null)
-				{
-					pendingLoader.Start();
-					pendingLoader = null;
-				}
-			}
-			else
-			{
-				timer.Start();
-			}
-		}
-
-		public static void Prewarm()
-		{
-			if (spare != null || current != null)
-			{
-				return;
-			}
-			Stopwatch sw = Stopwatch.StartNew();
-			try
-			{
-				spare = new MissionControl(true);
-			}
-			catch
-			{
-				spare = null;
-				return;
-			}
-			Program.Slow("MC prewarm ctor", sw);
-			System.Windows.Forms.Timer rt = new System.Windows.Forms.Timer
-			{
-				Interval = 2500
-			};
-			rt.Tick += delegate
-			{
-				rt.Stop();
-				rt.Dispose();
-				MissionControl missionControl = spare;
-				if (missionControl != null && !missionControl.IsDisposed && !missionControl.disposedFlag && current == null)
-				{
-					Stopwatch sw2 = Stopwatch.StartNew();
-					Beat.Set("mc.prewarm2");
-					try
-					{
-						missionControl.lastStaticKey = int.MinValue;
-						missionControl.Render();
-					}
-					catch
-					{
-					}
-					Program.Slow("MC prewarm render", sw2);
-					MemTrim.Soon(500);
-				}
-			};
-			rt.Start();
-		}
-
-
-		private void WakeFromSpare(long tt)
-		{
-			previousForeground = Win32.GetForegroundWindow();
-			try
-			{
-				Bitmap image = new Bitmap(base.Width, base.Height, PixelFormat.Format32bppPArgb);
-				using (Graphics graphics = Graphics.FromImage(image))
-				{
-					graphics.CopyFromScreen(base.Bounds.Location, Point.Empty, base.Bounds.Size);
-				}
-				pendingShot = image;
-				try { cardShot = new Bitmap(image); } catch { cardShot = null; }
-			}
-			catch
-			{
-			}
-			tShot = (tTiles = (tLay = (tBuilt = Stopwatch.GetTimestamp())));
-			hold = false;
-			closing = false;
-			suppressRestore = false;
-			prog = 0.0;
-			fadeGoal = 1.0;
-			tTrig = tt;
-			clock.Reset();
-			caretTimer.Start();
 			timer.Start();
+		}
+
+		private static Bitmap CaptureDesktop(Rectangle bounds)
+		{
+			Bitmap shot = null;
+			try
+			{
+				shot = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppPArgb);
+				using (Graphics g = Graphics.FromImage(shot))
+					g.CopyFromScreen(bounds.Location, Point.Empty, bounds.Size);
+				return shot;
+			}
+			catch (Exception ex)
+			{
+				if (shot != null) shot.Dispose();
+				Program.Log(ex);
+				return null;
+			}
 		}
 
 		protected override void OnHandleCreated(EventArgs e)
@@ -851,7 +656,7 @@ namespace VineDock
 
 		private void BeginClose()
 		{
-			if (!closing && !hold)
+			if (!closing)
 			{
 				closing = true;
 				fadeGoal = 0.0;
@@ -899,10 +704,6 @@ namespace VineDock
 			caretTimer.Stop();
 			vsync.Dispose();
 			base.OnFormClosed(e);
-			if (cardShot != null)
-			{
-				lock (cardShot) { cardShot.Dispose(); cardShot = null; }
-			}
 			foreach (Bitmap value in exeIcons.Values)
 			{
 				if(value!=null)value.Dispose();
@@ -911,23 +712,14 @@ namespace VineDock
 			{
 				surface.Dispose();
 			}
-			if (gridCache != null)
+			// Reuse common grids but do not pin large desktop-sized buffers between sessions.
+			if (gridCache != null && KeepGrid(gridCache.Size))
 			{
-				if (sGrid != null)
-				{
-					sGrid.Dispose();
-				}
+				ClearSavedGrid();
 				sGrid = gridCache;
-				sGridStamp = gridStamp;
-				sGridIcons = new HashSet<string>();
-				foreach (Tile item in gridHasIcon)
-				{
-					if (item.Target != null)
-					{
-						sGridIcons.Add(item.Target);
-					}
-				}
 				gridCache = null;
+				sGridStamp = gridStamp;
+				sGridIcons = new HashSet<string>(gridHasIcon.Select(t => t.Target).Where(t => t != null));
 			}
 			backdrop.Dispose();
 			if (current == this)
@@ -935,14 +727,11 @@ namespace VineDock
 				current = null;
 			}
 			MemTrim.Soon(2500);
-			MemTrim.TrimWorkingSet();
 			if (!suppressRestore)
 			{
 				WinUtil.Focus(previousForeground);
 			}
 		}
-
-
 
 		private void BuildTiles()
 		{
@@ -964,7 +753,7 @@ namespace VineDock
 						}
 						if (disposedFlag)
 						{
-							break;
+							return;
 						}
 						Thread.Sleep(50);
 					}
@@ -972,6 +761,8 @@ namespace VineDock
 					{
 						BeginInvoke((Action)delegate
 						{
+							if (disposedFlag) return;
+							lock (AppDirectory.Names) { if (AppDirectory.Apps.Count == 0) return; }
 							allTiles.Clear();
 							BuildTiles();
 							LayoutAll();
@@ -1011,7 +802,7 @@ namespace VineDock
 			HashSet<string> hashSet = new HashSet<string>(StringComparer.CurrentCultureIgnoreCase);
 			foreach (KeyValuePair<string, string> item in list.OrderBy((KeyValuePair<string, string> a) => a.Key, StringComparer.CurrentCultureIgnoreCase))
 			{
-				if (item.Key.IndexOf("uninstall", StringComparison.OrdinalIgnoreCase) >= 0 || item.Key.IndexOf("卸载", StringComparison.OrdinalIgnoreCase) >= 0 || item.Key.IndexOf("卸載", StringComparison.OrdinalIgnoreCase) >= 0)
+				if (IsUninstaller(item.Key))
 				{
 					continue;
 				}
@@ -1051,98 +842,114 @@ namespace VineDock
 			}
 			SortAllTiles();
 			ApplyFilter();
-			List<Tile> work;
+			QueueIcons(allTiles.Where(t => t.Icon == null));
+		}
+
+		private static Bitmap VisibleIcon(Bitmap icon)
+		{
+			if (icon == null || !ShellIcons.IsBlank(icon)) return icon;
+			icon.Dispose();
+			return null;
+		}
+
+		// All launchpad grids use TileIcon pixels. Take ownership on the loading thread
+		// and keep only the final bitmap, independent of the dock's magnification bucket.
+		private static Bitmap PrepareTileIcon(Bitmap source)
+		{
+			if (source == null) return null;
+			if (source.Width == TileIcon && source.Height == TileIcon &&
+				source.PixelFormat == PixelFormat.Format32bppPArgb) return source;
+			using (source)
+			{
+				var result = new Bitmap(TileIcon, TileIcon, PixelFormat.Format32bppPArgb);
+				try
+				{
+					using (var g = Graphics.FromImage(result))
+					{
+						g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+						g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+						g.CompositingQuality = CompositingQuality.HighQuality;
+						g.DrawImage(source, new Rectangle(0, 0, TileIcon, TileIcon));
+					}
+					return result;
+				}
+				catch
+				{
+					result.Dispose();
+					throw;
+				}
+			}
+		}
+
+		private static Bitmap LoadTileIcon(Tile tile)
+		{
+			string target = tile.Target, name = tile.Name;
+			var custom = VisibleIcon(IconChoice.Custom(target, name));
+			if (custom != null) return DockForm.Tile(custom);
+			string id = Pwa.IdOfTarget(target);
+			bool web = Pwa.IsWebAppId(id);
+			if (!web)
+			{
+				var art = DockForm.LaunchpadSettingsArtwork(name) ?? VisibleIcon(IconPack.ForName(name));
+				if (art != null) return art;
+			}
+			var icon = web ? VisibleIcon(Pwa.IconForId(id, name)) : null;
+			if (icon == null) icon = VisibleIcon(UwpIcons.Load(target, TileIcon));
+			if (icon == null && !tile.IsFile)
+			{
+				string shortcut = AppDirectory.ShortcutIcon(name);
+				if (!string.IsNullOrEmpty(shortcut)) icon = ShellIcons.Load(shortcut, TileIcon);
+			}
+			if (icon == null) icon = ShellIcons.Load(target, TileIcon);
+			// An unresolved tile shows its initial and can be retried on the next open.
+			return icon == null ? null : DockForm.AppTileFor(target, icon);
+		}
+
+		private static void QueueIcons(IEnumerable<Tile> candidates)
+		{
+			var work = new List<Tile>();
+			int generation;
 			lock (tileIconCache)
 			{
-				work = allTiles.Where((Tile t) => t.Icon == null && !iconsFailed.Contains(t.Target) && iconsLoading.Add(t.Target)).ToList();
+				generation = iconGeneration;
+				foreach (var t in candidates)
+					if (!tileIconCache.ContainsKey(t.Target) && iconsLoading.Add(t.Target))
+						work.Add(t);
 			}
-			if (work.Count == 0)
-			{
-				return;
-			}
-			Thread thread = new Thread((ThreadStart)delegate
-			{
-				foreach (Tile item2 in work)
+			if (work.Count == 0) return;
+			var worker = new Thread(delegate() {
+				foreach (Tile tile in work)
 				{
-					Bitmap bitmap = IconChoice.Custom(item2.Target, item2.Name);
-					if (bitmap != null)
-					{
-						Bitmap value = DockForm.Tile(bitmap);
-						lock (tileIconCache)
-						{
-							tileIconCache[item2.Target] = value;
-						}
-						item2.Icon = value;
-						dirty = true;
-					}
-					else
-					{
-						bool flag = Pwa.IsWebAppId(Pwa.IdOfTarget(item2.Target));
-						Bitmap bitmap2 = (flag ? null : DockForm.LaunchpadSettingsArtwork(item2.Name));
-						if (bitmap2 == null && !flag)
-						{
-							bitmap2 = IconPack.ForName(item2.Name);
-						}
-						if (bitmap2 != null)
-						{
-							lock (tileIconCache)
-							{
-								tileIconCache[item2.Target] = bitmap2;
-							}
-							item2.Icon = bitmap2;
-							dirty = true;
-						}
-						else
-						{
-							Bitmap bitmap3 = (flag ? Pwa.IconForId(Pwa.IdOfTarget(item2.Target), item2.Name) : null);
-							// UWP entries have no .lnk icon and shell:AppsFolder can return the blue
-							// placeholder on a fresh PC. Read the package manifest logo first.
-							if (bitmap3 == null) bitmap3 = UwpIcons.Load(item2.Target, 96);
-							// The AppsFolder entry points at the target exe, so a shortcut's own icon
-							// (VineDock 镜像 -> mirror.ico) is lost. Prefer the Start-menu icon file.
-							if (bitmap3 == null)
-							{
-								string shortcutIcon = AppDirectory.ShortcutIcon(item2.Name);
-								if (!string.IsNullOrEmpty(shortcutIcon)) bitmap3 = ShellIcons.Load(shortcutIcon, 96);
-							}
-							if (bitmap3 == null) bitmap3 = ShellIcons.Load(item2.Target, 96);
-							if (bitmap3 == null)
-							{
-								bitmap3 = ShellIcons.Generic(item2.Name, 96);
-							}
-							if (bitmap3 == null)
-							{
-								lock (tileIconCache)
-								{
-									iconsFailed.Add(item2.Target);
-								}
-							}
-							else
-							{
-								Bitmap value2 = DockForm.AppTileFor(item2.Target, bitmap3);
-								lock (tileIconCache)
-								{
-									tileIconCache[item2.Target] = value2;
-								}
-								item2.Icon = value2;
-								dirty = true;
-							}
-						}
-					}
+					Bitmap icon = null;
+					try { icon = PrepareTileIcon(LoadTileIcon(tile)); }
+					catch (Exception ex) { Program.Log(ex); }
+					if (!PublishIcon(generation, tile.Target, icon)) return;
 				}
 			});
-			thread.IsBackground = true;
-			thread.Name = "MissionControl icons";
-			Thread thread2 = thread;
-			thread2.SetApartmentState(ApartmentState.STA);
-			thread2.Priority = ThreadPriority.BelowNormal;
-			if (prewarmCtor)
+			worker.IsBackground = true;
+			worker.Name = "Launchpad icons";
+			worker.SetApartmentState(ApartmentState.STA);
+			worker.Priority = ThreadPriority.BelowNormal;
+			worker.Start();
+		}
+
+		private static bool PublishIcon(int generation, string target, Bitmap icon)
+		{
+			lock (tileIconCache)
 			{
-				pendingLoader = thread2;
-			}
-			else
-			{
-				thread2.Start();
+				// A theme change invalidates the batch, including its in-flight result.
+				if (generation != iconGeneration)
+				{
+					if (icon != null) icon.Dispose();
+					return false;
+				}
+				iconsLoading.Remove(target);
+				if (icon != null)
+				{
+					tileIconCache[target] = icon;
+					Interlocked.Increment(ref iconRevision);
+				}
+				return true;
 			}
 		}
 
@@ -1161,117 +968,47 @@ namespace VineDock
 			return true;
 		}
 
-
-		public static void ResetIcons()
-		{
-			Preload();
-		}
-
 		public static void IconsChanged()
 		{
 			lock (tileIconCache)
 			{
+				iconGeneration++;
 				tileIconCache.Clear();
-				iconsFailed.Clear();
 				iconsLoading.Clear();
 			}
-			MissionControl[] array = new MissionControl[2] { current, spare };
-			foreach (MissionControl missionControl in array)
+			ClearSavedGrid();
+			var panel = current;
+			if (panel == null || panel.IsDisposed || panel.disposedFlag)
 			{
-				if (missionControl != null && !missionControl.IsDisposed && !missionControl.disposedFlag)
-				{
-					try
-					{
-						missionControl.allTiles.Clear();
-						missionControl.BuildTiles();
-						missionControl.LayoutAll();
-						missionControl.dirty = true;
-						missionControl.lastStaticKey = int.MinValue;
-					}
-					catch
-					{
-					}
-				}
+				Preload();
+				return;
 			}
-			Preload();
+			if (panel.gridCache != null) { panel.gridCache.Dispose(); panel.gridCache = null; }
+			panel.gridHasIcon.Clear();
+			panel.allTiles.Clear();
+			panel.BuildTiles();
+			panel.LayoutAll();
+			panel.dirty = true;
+			panel.lastStaticKey = int.MinValue;
 		}
 
+		internal const int WarmIconCount = 48;
 		public static void Preload()
 		{
-			Thread thread = new Thread((ThreadStart)delegate
-			{
-				List<KeyValuePair<string, string>> list;
-				lock (AppDirectory.Names)
-				{
-					list = AppDirectory.Apps.ToList();
-				}
-				foreach (KeyValuePair<string, string> item in list)
-				{
-					string text;
-					if (item.Key.IndexOf("uninstall", StringComparison.OrdinalIgnoreCase) < 0 && item.Key.IndexOf("卸载", StringComparison.OrdinalIgnoreCase) < 0 && item.Key.IndexOf("卸載", StringComparison.OrdinalIgnoreCase) < 0)
-					{
-						text = "shell:AppsFolder\\" + item.Value;
-						lock (tileIconCache)
-						{
-							if (!tileIconCache.ContainsKey(text) && !iconsFailed.Contains(text) && iconsLoading.Add(text))
-							{
-								goto IL_00e4;
-							}
-						}
-					}
-					continue;
-					IL_00e4:
-					bool flag = Pwa.IsWebAppId(item.Value);
-					Bitmap bitmap = IconChoice.Custom(text, item.Key);
-					if (bitmap != null)
-					{
-						lock (tileIconCache)
-						{
-							tileIconCache[text] = DockForm.Tile(bitmap);
-						}
-					}
-					else
-					{
-						Bitmap bitmap2 = (flag ? null : DockForm.LaunchpadSettingsArtwork(item.Key));
-						if (bitmap2 == null && !flag)
-						{
-							bitmap2 = IconPack.ForName(item.Key);
-						}
-						if (bitmap2 == null)
-						{
-							Bitmap bitmap3 = (flag ? Pwa.IconForId(item.Value, item.Key) : null);
-							if (bitmap3 == null) bitmap3 = UwpIcons.Load(text, 96);
-							if (bitmap3 == null) bitmap3 = ShellIcons.Load(text, 96);
-							if (bitmap3 == null)
-							{
-								bitmap3 = ShellIcons.Generic(item.Key, 96);
-							}
-							if (bitmap3 != null)
-							{
-								bitmap2 = DockForm.AppTileFor(text, bitmap3);
-							}
-						}
-						lock (tileIconCache)
-						{
-							if (bitmap2 != null)
-							{
-								tileIconCache[text] = bitmap2;
-							}
-							else
-							{
-								iconsFailed.Add(text);
-							}
-						}
-					}
-				}
-			});
-			thread.IsBackground = true;
-			thread.Name = "Icon preload";
-			Thread thread2 = thread;
-			thread2.SetApartmentState(ApartmentState.STA);
-			thread2.Start();
+			List<KeyValuePair<string,string>> apps;
+			lock (AppDirectory.Names) apps = AppDirectory.Apps.ToList();
+			var initial = apps.OrderBy(pair => pair.Key, StringComparer.CurrentCultureIgnoreCase)
+				.Where(pair => !IsUninstaller(pair.Key) && !IsLaunchpadHelper(pair.Key + " " + pair.Value))
+				.Take(WarmIconCount)
+				.Select(pair => new Tile { Name = pair.Key, Target = "shell:AppsFolder\\" + pair.Value }).ToList();
+			QueueIcons(initial);
 		}
 
+		private static bool IsUninstaller(string name)
+		{
+			return name.IndexOf("uninstall", StringComparison.OrdinalIgnoreCase) >= 0 ||
+				   name.Contains("卸载") || name.Contains("卸載");
+		}
 
 		private void SortAllTiles()
 		{
@@ -1312,9 +1049,6 @@ namespace VineDock
 			return InstallDates.For(t.Name, t.Target);
 		}
 
-
-
-
 		private List<Tile> MainTiles()
 		{
 			if (openFolder != null)
@@ -1333,7 +1067,6 @@ namespace VineDock
 			}
 			return SortTiles(list);
 		}
-
 
 		private void ApplyFilter()
 		{
@@ -1372,7 +1105,7 @@ namespace VineDock
 			Bitmap value;
 			if (!exeIcons.TryGetValue(exe, out value))
 			{
-				value = DockForm.LoadShellIcon(exe, 0u, 0u);
+				value = PrepareTileIcon(DockForm.LoadShellIcon(exe, 0u, 0u));
 				exeIcons[exe] = value;
 			}
 			return value;
@@ -1503,23 +1236,25 @@ namespace VineDock
 			return list.ToArray();
 		}
 
-		private void FlushAnimLog()
-		{
-			animN = 0;
-		}
-
 		private void Step()
 		{
 			if (disposedFlag)
 			{
 				return;
 			}
-			long timestamp = Stopwatch.GetTimestamp();
-			double num = vsync.Frame(clock.Next());
-			if (stepLog.Length < 200 && tTrig != 0)
+			int revision = Volatile.Read(ref iconRevision);
+			if (revision != renderedRevision)
 			{
-				stepLog += string.Format(" S@{0:0}+{1:0}", (double)(timestamp - tTrig) / ((double)Stopwatch.Frequency / 1000.0), (double)(Stopwatch.GetTimestamp() - timestamp) / ((double)Stopwatch.Frequency / 1000.0));
+				renderedRevision = revision;
+				gridUpdatePending = true;
+				lock (tileIconCache)
+				{
+					foreach (var tile in allTiles)
+						if (tile.Icon == null) tileIconCache.TryGetValue(tile.Target, out tile.Icon);
+				}
+				dirty = true;
 			}
+			double num = vsync.Frame(clock.Next());
 			double num2 = Tokens.Duration(closing ? 0.1 : 0.16);
 			if (num2 <= 0.0001)
 			{
@@ -1545,43 +1280,24 @@ namespace VineDock
 			}
 			if (closing && prog <= 0.001)
 			{
-				FlushAnimLog();
 				Close();
 				return;
 			}
 			if (pendingShot != null && !closing)
 			{
-				Bitmap shot2 = pendingShot;
+				Bitmap shot = pendingShot;
 				pendingShot = null;
-				Rectangle? rgn = null;
-				Rectangle panelRect = PanelRect;
-				rgn = Rectangle.Union(Rectangle.Inflate(panelRect, 24, 24), new Rectangle(panelRect.Left, Math.Max(0, panelRect.Top - 220), panelRect.Width, 230));
-				blurTask = Task.Run(delegate
-				{
-					try
-					{
-						Bitmap bitmap = GlassPanel.BlurBitmap(shot2, 20, rgn);
-						glassPre = ComposeGlass(bitmap, rgn);
-						return bitmap;
-					}
-					finally
-					{
-						shot2.Dispose();
-					}
+				Rectangle panel = PanelRect;
+				Rectangle region = Rectangle.Union(Rectangle.Inflate(panel, 24, 24),
+					new Rectangle(panel.Left, Math.Max(0, panel.Top - 220), panel.Width, 230));
+				blurTask = Task.Run(delegate {
+					using (shot) return new GlassFrame(GlassPanel.BlurBitmap(shot, 20, region), region);
 				});
 			}
 			if (blurTask != null && blurTask.IsCompleted && !closing)
 			{
-				try
-				{
-					deskBlur = blurTask.Result;
-					glassComp = glassPre;
-					glassPre = null;
-				}
-				catch
-				{
-					deskBlur = null;
-				}
+				try { glass = blurTask.GetAwaiter().GetResult(); }
+				catch (Exception ex) { Program.Log(ex); }
 				blurTask = null;
 				backdrop.HideBackdrop();
 				lastStaticKey = int.MinValue;
@@ -1603,19 +1319,6 @@ namespace VineDock
 					PresentFrame(Rectangle.Empty);
 				}
 			}
-			if (!flag && !closing && Environment.TickCount - lastTrimTick > 700)
-			{
-				lastTrimTick = Environment.TickCount;
-				MemTrim.Now(false);
-			}
-			if (flag && animN < animDt.Length)
-			{
-				animDt[animN++] = num;
-			}
-			if (!flag && animN > 0)
-			{
-				FlushAnimLog();
-			}
 			if (flag)
 			{
 				Kick();
@@ -1632,6 +1335,15 @@ namespace VineDock
 			}
 		}
 
+		private Rectangle TakeHoverRegion()
+		{
+			// A new icon batch can affect cells outside the hover region.
+			var region = gridUpdatePending ? Rectangle.Empty : hoverDirty;
+			gridUpdatePending = false;
+			hoverDirty = Rectangle.Empty;
+			return region;
+		}
+
 		private void Render()
 		{
 			if (!base.IsHandleCreated || disposedFlag)
@@ -1643,7 +1355,6 @@ namespace VineDock
 			{
 				tRend = Stopwatch.GetTimestamp();
 			}
-			nRender++;
 			Stopwatch sw = Stopwatch.StartNew();
 			if (surface == null)
 			{
@@ -1660,38 +1371,16 @@ namespace VineDock
 			}
 			bool flag = openFolder == null && tiles.Count > 0 && !closing && num == lastStaticKey;
 			lastStaticKey = num;
+			var hoverRegion = TakeHoverRegion();
 			if (flag)
 			{
-				Rectangle a = hoverDirty;
-				hoverDirty = Rectangle.Empty;
-				if (tHoverQ != 0)
+				if (!hoverRegion.IsEmpty)
 				{
-					double num2 = (double)(Stopwatch.GetTimestamp() - tHoverQ) * 1000.0 / (double)Stopwatch.Frequency;
-					tHoverQ = 0L;
-					if (perfLatN < 200)
-					{
-						latSum += num2;
-						if (num2 > latMax)
-						{
-							latMax = num2;
-						}
-						latN++;
-						perfLatN++;
-					}
-				}
-				if (!a.IsEmpty)
-				{
-					rectangle = Rectangle.Intersect(a, PanelClip);
+					rectangle = Rectangle.Intersect(hoverRegion, PanelClip);
 					if (rectangle.Width <= 0 || rectangle.Height <= 0)
 					{
 						return;
 					}
-					perfSmall++;
-					perfArea += (long)rectangle.Width * (long)rectangle.Height;
-				}
-				else
-				{
-					perfFull++;
 				}
 				using (Graphics graphics = surface.BeginRegion(rectangle))
 				{
@@ -1699,16 +1388,11 @@ namespace VineDock
 					graphics.InterpolationMode = InterpolationMode.HighQualityBilinear;
 					Typography.Prepare(graphics);
 					graphics.SetClip(rectangle);
-					long timestamp = Stopwatch.GetTimestamp();
 					DrawTiles(graphics);
-					pTiles += Stopwatch.GetTimestamp() - timestamp;
 				}
-				long timestamp2 = Stopwatch.GetTimestamp();
 				PresentFrame(rectangle);
-				pPresent += Stopwatch.GetTimestamp() - timestamp2;
 				return;
 			}
-			hoverDirty = Rectangle.Empty;
 			using (Graphics graphics2 = surface.Begin())
 			{
 				graphics2.SmoothingMode = SmoothingMode.AntiAlias;
@@ -1736,7 +1420,7 @@ namespace VineDock
 			Beat.Set("mc.present");
 			PresentFrame(Rectangle.Empty);
 			Program.Slow("MC PresentFrame", sw2);
-			if (!hold && deskBlur == null && pendingShot == null && blurTask == null)
+			if (deskBlur == null && pendingShot == null && blurTask == null)
 			{
 				Rectangle panelRect = PanelRect;
 				backdrop.Place(new Rectangle(base.Left + panelRect.Left, base.Top + panelRect.Top, panelRect.Width, panelRect.Height), 28f, base.Handle);
@@ -1763,7 +1447,7 @@ namespace VineDock
 
 		private void PulseCaret()
 		{
-			if (hold || dirty || closing || prog < 1.0 || openFolder != null || surface == null || caretPatch == null || caretRect.IsEmpty)
+			if (dirty || closing || prog < 1.0 || openFolder != null || surface == null || caretPatch == null || caretRect.IsEmpty)
 			{
 				return;
 			}
@@ -1786,78 +1470,30 @@ namespace VineDock
 
 		private void PresentFrame(Rectangle band)
 		{
-			if (tFirstPres == 0)
-			{
-				tFirstPres = Stopwatch.GetTimestamp();
-			}
-			if (!firstLogged && tTrig != 0 && !closing && prog > 0.0)
-			{
-				firstLogged = true;
-				double num = (double)Stopwatch.Frequency / 1000.0;
-				Stopwatch.GetTimestamp();
-			}
-			double eased = Eased;
 			byte opacity = (byte)Math.Max(0, Math.Min(255, (int)Math.Round(FadeEased * 255.0)));
-			if (prog >= 1.0 || Motion.Reduced)
-			{
-				if (band.IsEmpty)
-				{
-					surface.Present(base.Handle, base.Left, base.Top, opacity);
-				}
-				else
-				{
-					surface.Present(base.Handle, base.Left, base.Top, opacity, band);
-				}
-				return;
-			}
-			if (riseMax < 0)
-			{
-				riseMax = 0;
-			}
-			surface.Present(base.Handle, base.Left, base.Top + (int)Math.Round((1.0 - eased) * (double)riseMax), opacity);
+			if (!band.IsEmpty && (prog >= 1.0 || Motion.Reduced))
+				surface.Present(base.Handle, base.Left, base.Top, opacity, band);
+			else
+				surface.Present(base.Handle, base.Left, base.Top, opacity);
 		}
 
-		private static Bitmap ComposeGlass(Bitmap blur, Rectangle? region = null)
+		private static Bitmap ComposeGlass(Bitmap blur, Rectangle region)
 		{
-			Bitmap bitmap = new Bitmap(blur.Width, blur.Height, PixelFormat.Format32bppPArgb);
-			using (Graphics graphics = Graphics.FromImage(bitmap))
+			var result = new Bitmap(blur.Width, blur.Height, PixelFormat.Format32bppPArgb);
+			try
 			{
-				if (region.HasValue)
+				using (Graphics g = Graphics.FromImage(result))
+				using (var tint = new SolidBrush(PanelTint))
 				{
-					graphics.SetClip(region.Value);
+					g.SetClip(region);
+					g.CompositingMode = CompositingMode.SourceCopy;
+					g.DrawImageUnscaled(blur, 0, 0);
+					g.CompositingMode = CompositingMode.SourceOver;
+					g.FillRectangle(tint, region);
 				}
-				graphics.CompositingMode = CompositingMode.SourceCopy;
-				graphics.DrawImage(blur, 0, 0, blur.Width, blur.Height);
-				graphics.CompositingMode = CompositingMode.SourceOver;
-				using (SolidBrush brush = new SolidBrush(PanelTint))
-				{
-					graphics.FillRectangle(brush, 0, 0, bitmap.Width, bitmap.Height);
-					return bitmap;
-				}
+				return result;
 			}
-		}
-
-		private void EnsureGlassComp()
-		{
-			if (glassComp != null && glassComp.Width == deskBlur.Width && glassComp.Height == deskBlur.Height)
-			{
-				return;
-			}
-			if (glassComp != null)
-			{
-				glassComp.Dispose();
-			}
-			glassComp = new Bitmap(deskBlur.Width, deskBlur.Height, PixelFormat.Format32bppPArgb);
-			using (Graphics graphics = Graphics.FromImage(glassComp))
-			{
-				graphics.CompositingMode = CompositingMode.SourceCopy;
-				graphics.DrawImage(deskBlur, 0, 0, deskBlur.Width, deskBlur.Height);
-				graphics.CompositingMode = CompositingMode.SourceOver;
-				using (SolidBrush brush = new SolidBrush(PanelTint))
-				{
-					graphics.FillRectangle(brush, 0, 0, glassComp.Width, glassComp.Height);
-				}
-			}
+			catch { result.Dispose(); throw; }
 		}
 
 		private unsafe static void BlendGrid(Bitmap dst, Rectangle dstRect, Bitmap cache, int cacheY, Bitmap glass)
@@ -1941,7 +1577,6 @@ namespace VineDock
 			g.CompositingMode = CompositingMode.SourceCopy;
 			if (deskBlur != null)
 			{
-				EnsureGlassComp();
 				g.DrawImage(glassComp, r, r.X, r.Y, r.Width, r.Height, GraphicsUnit.Pixel);
 			}
 			else
@@ -2170,9 +1805,7 @@ namespace VineDock
 			}
 			g.IntersectClip(PanelClip);
 			int num = (int)Math.Round(scroll.Value);
-			long timestamp = Stopwatch.GetTimestamp();
 			EnsureGridCache(contentArea);
-			pEnsure += Stopwatch.GetTimestamp() - timestamp;
 			bool dual = DualColumnActive;
 			int gridTop = contentArea.Top + (dual ? PaneHeaderH : 0);
 			Rectangle topBand = Rectangle.Intersect(PanelClip, new Rectangle(PanelClip.Left, PanelClip.Top, PanelClip.Width, gridTop - PanelClip.Top));
@@ -2188,7 +1821,6 @@ namespace VineDock
 				interpolationMode = g.InterpolationMode;
 				pixelOffsetMode = g.PixelOffsetMode;
 				compositingQuality = g.CompositingQuality;
-				long timestamp2 = Stopwatch.GetTimestamp();
 				int num2 = Math.Max(0, num - 10);
 				int num3 = Math.Min(gridCache.Height - num2, contentArea.Height + 20 - (num2 - (num - 10)));
 				Rectangle r = Rectangle.Round(g.VisibleClipBounds);
@@ -2203,7 +1835,6 @@ namespace VineDock
 				int num5 = Math.Min(contentArea.Top - num + num2 + num3, r.Bottom);
 				if (deskBlur != null && surface != null && num3 > 0 && num5 > num4 && r.Width > 0 && gridCache.Width >= r.Right)
 				{
-					EnsureGlassComp();
 					if (glassComp.Width >= r.Right && glassComp.Height >= num5)
 					{
 						if (num4 > r.Top)
@@ -2215,7 +1846,6 @@ namespace VineDock
 							DrawPanelBg(g, new Rectangle(r.Left, num5, r.Width, r.Bottom - num5));
 						}
 						BlendGrid(surface.Bitmap, new Rectangle(r.Left, num4, r.Width, num5 - num4), gridCache, num4 - (contentArea.Top - num + num2) + num2, glassComp);
-						pBlit += Stopwatch.GetTimestamp() - timestamp2;
 						goto IL_0335;
 					}
 				}
@@ -2224,8 +1854,6 @@ namespace VineDock
 					goto IL_0335;
 				}
 				DrawPanelBg(g, r);
-				pBg += Stopwatch.GetTimestamp() - timestamp2;
-				timestamp2 = Stopwatch.GetTimestamp();
 				g.CompositingMode = CompositingMode.SourceOver;
 				g.InterpolationMode = InterpolationMode.NearestNeighbor;
 				g.PixelOffsetMode = PixelOffsetMode.None;
@@ -2243,7 +1871,6 @@ namespace VineDock
 					g.DrawImage(gridCache, new Rectangle(panelClip.Left, contentArea.Top - num + num6, panelClip.Width, num7), panelClip.Left, num6, panelClip.Width, num7, GraphicsUnit.Pixel);
 					g.Restore(blitState);
 				}
-				pBlit += Stopwatch.GetTimestamp() - timestamp2;
 				goto IL_0335;
 			}
 			goto IL_0353;
@@ -2259,7 +1886,6 @@ namespace VineDock
 				PaintFrequentPane(g, contentArea);
 				PaintPaneChrome(g, 0);
 			}
-			long timestamp3 = Stopwatch.GetTimestamp();
 			for (int i = 0; i < tiles.Count; i++)
 			{
 				if (i != hover && i != selected)
@@ -2288,11 +1914,8 @@ namespace VineDock
 				}
 			}
 			DrawDragOverlay(g, num);
-			pHover += Stopwatch.GetTimestamp() - timestamp3;
 			g.IntersectClip(PanelClip);
-			long timestamp4 = Stopwatch.GetTimestamp();
 			MaskPanelCorners(g);
-			pMask += Stopwatch.GetTimestamp() - timestamp4;
 			g.ResetClip();
 			if (tiles.Count == 0)
 			{
@@ -2338,6 +1961,7 @@ namespace VineDock
 			num = num * 31 + (DualColumnActive ? 1 : 0);
 			foreach (Tile tile7 in paintTiles)
 			{
+				num = num * 31 + (tile7.Target == null ? 0 : StringComparer.OrdinalIgnoreCase.GetHashCode(tile7.Target));
 				num = num * 31 + ((tile7.Shown != null) ? tile7.Shown.GetHashCode() : 0);
 				num = num * 31 + tile7.Rect.X * 7 + tile7.Rect.Y;
 			}
@@ -2366,6 +1990,7 @@ namespace VineDock
 					}
 				}
 			}
+			if (sGrid != null || sGridIcons != null) ClearSavedGrid();
 			if (gridCache == null || num != gridStamp)
 			{
 				gridStamp = num;
@@ -2408,10 +2033,8 @@ namespace VineDock
 					list = new List<Tile>();
 				}
 				list.Add(tile10);
-				if (list.Count < 16)
-				{
-					continue;
-				}
+				if (list.Count < 16) continue;
+				gridUpdatePending = true;
 				dirty = true;
 				break;
 			}
@@ -2553,7 +2176,7 @@ namespace VineDock
 			if (t.Icon != null)
 			{
 				long timestamp = Stopwatch.GetTimestamp();
-				g.DrawImage(Sized(t.Icon, t.Target ?? t.Shown, icon.Width, icon.Height), icon);
+				g.DrawImage(t.Icon, icon);
 				double num = (double)(Stopwatch.GetTimestamp() - timestamp) * 1000.0 / (double)Stopwatch.Frequency;
 				if (num > 80.0)
 				{
@@ -2566,41 +2189,16 @@ namespace VineDock
 				{
 					g.FillPath(placeholder, path);
 				}
+				string initial = ShellIcons.Initial(t.Shown);
+				var fontInitial = Typography.Text(icon.Height * 0.32f, Weight.Semibold);
+				nameFormat.LineAlignment = StringAlignment.Center;
+				Gfx.DrawString(g, initial, fontInitial, white, icon, nameFormat);
+				nameFormat.LineAlignment = StringAlignment.Near;
 			}
 			string s = Typography.Safe(t.Shown);
 			Font font = (HasCjk(s) ? tileNameFont : Typography.FontFor(titleFont, s));
 			Rectangle bounds = new Rectangle(cell.Left + 6, icon.Bottom + 10 - cacheTop, cell.Width - 12, 34);
 			TextRenderer.DrawText(g, s, font, bounds, Color.White, TextFormatFlags.EndEllipsis | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.VerticalCenter);
-		}
-
-
-
-		private Bitmap Sized(Image src, string key, int w, int h)
-		{
-			key = key + "|" + w + "x" + h;
-			Bitmap value;
-			if (sizedIcons.TryGetValue(key, out value))
-			{
-				return value;
-			}
-			if (sizedIcons.Count > 400)
-			{
-				foreach (Bitmap value2 in sizedIcons.Values)
-				{
-					value2.Dispose();
-				}
-				sizedIcons.Clear();
-			}
-			value = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
-			using (Graphics graphics = Graphics.FromImage(value))
-			{
-				graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-				graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-				graphics.CompositingQuality = CompositingQuality.HighQuality;
-				graphics.DrawImage(src, new Rectangle(0, 0, w, h));
-			}
-			sizedIcons[key] = value;
-			return value;
 		}
 
 		private static bool IsPinned(Tile t)
@@ -2614,48 +2212,6 @@ namespace VineDock
 				return DockForm.Instance.IsPinned(t.Target);
 			}
 			return false;
-		}
-
-		private static void DrawRoundButton(Graphics g, Rectangle r, Color fill, string glyph, bool hot)
-		{
-			Rectangle rect = (hot ? Rectangle.Inflate(r, 2, 2) : r);
-			using (SolidBrush brush = new SolidBrush(Color.FromArgb(60, 0, 0, 0)))
-			{
-				g.FillEllipse(brush, rect.Left, rect.Top + 2, rect.Width, rect.Height);
-			}
-			using (SolidBrush brush2 = new SolidBrush(fill))
-			{
-				g.FillEllipse(brush2, rect);
-			}
-			Pen pen = new Pen(Color.White, 2f);
-			pen.StartCap = LineCap.Round;
-			pen.EndCap = LineCap.Round;
-			pen.LineJoin = LineJoin.Round;
-			using (Pen pen2 = pen)
-			{
-				float num = (float)rect.Left + (float)rect.Width / 2f;
-				float num2 = (float)rect.Top + (float)rect.Height / 2f;
-				float num3 = (float)rect.Width * 0.2f;
-				switch (glyph)
-				{
-				case "+":
-					g.DrawLine(pen2, num - num3, num2, num + num3, num2);
-					g.DrawLine(pen2, num, num2 - num3, num, num2 + num3);
-					break;
-				case "x":
-					g.DrawLine(pen2, num - num3, num2 - num3, num + num3, num2 + num3);
-					g.DrawLine(pen2, num + num3, num2 - num3, num - num3, num2 + num3);
-					break;
-				default:
-					g.DrawLines(pen2, new PointF[3]
-					{
-						new PointF(num - num3 * 1.1f, num2),
-						new PointF(num - num3 * 0.2f, num2 + num3 * 0.9f),
-						new PointF(num + num3 * 1.2f, num2 - num3 * 0.8f)
-					});
-					break;
-				}
-			}
 		}
 
 		private void HitTest(Point p, out int index, out bool onButton)
@@ -2777,10 +2333,6 @@ namespace VineDock
 				hoverDirty = (flag2 && freqNow < 0 ? Rectangle.Union(LiveCell(i2), LiveCell(index)) : Rectangle.Empty);
 				dirty = true;
 				Kick();
-				if (perfLatN < 200)
-				{
-					tHoverQ = Stopwatch.GetTimestamp();
-				}
 			}
 		}
 
@@ -3106,11 +2658,6 @@ namespace VineDock
 			}
 		}
 
-		private static bool InFolder(Tile t, string folder)
-		{
-			return string.Equals(LaunchpadFolders.Of(t.Target), folder, StringComparison.OrdinalIgnoreCase);
-		}
-
 		private static string GroupOf(Tile t)
 		{
 			// Explicit choices win over the heuristic: a tile dragged onto the other tab, or a program
@@ -3223,11 +2770,6 @@ namespace VineDock
 		{
 			LaunchTile(t);
 		}
-
-
-
-
-
 
 		protected override void OnMouseWheel(MouseEventArgs e)
 		{
@@ -3381,7 +2923,6 @@ namespace VineDock
 			dirty = true;
 			Kick();
 		}
-
 
 		private void LaunchTile(Tile t)
 		{
@@ -3977,8 +3518,9 @@ namespace VineDock
 
 		protected override void Dispose(bool disposing)
 		{
-			if (disposing)
+			if (disposing && !IsDisposed)
 			{
+				disposedFlag = true;
 				timer.Dispose();
 				caretTimer.Dispose();
 				if (caretPatch != null)
@@ -3986,10 +3528,11 @@ namespace VineDock
 					caretPatch.Dispose();
 					caretPatch = null;
 				}
-				if (deskBlur != null)
-				{
-					deskBlur.Dispose();
-				}
+				if (pendingShot != null) { pendingShot.Dispose(); pendingShot = null; }
+				if (blurTask != null) { GlassFrame.ReleaseWhenReady(blurTask); blurTask = null; }
+				if (glass != null) { glass.Dispose(); glass = null; }
+				if (gridCache != null) { gridCache.Dispose(); gridCache = null; }
+				ghostAttr.Dispose();
 			}
 			base.Dispose(disposing);
 		}

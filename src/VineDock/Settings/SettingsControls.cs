@@ -67,12 +67,12 @@ namespace VineDock
 
         static SetUi() { Apply("light"); }
 
-        public static void UpdateFontScale(Screen scr)
+        public static void UpdateFontScale(Screen scr, int dpi = 0)
         {
             try
             {
                 Screen s = scr ?? Screen.PrimaryScreen;
-                FontScale = Dpi.UiTextScale(s);
+                FontScale = Dpi.UiTextScale(s, dpi);
             }
             catch { FontScale = 1f; }
         }
@@ -510,7 +510,7 @@ namespace VineDock
             if(w!=null && string.IsNullOrEmpty(w.AccessibleName))w.AccessibleName=Zh.T(Label);
             widgetW = w.Width;
             Controls.Add(w);
-            Fit(Width);
+            if (Width > 0) Fit(Width);
         }
 
         const TextFormatFlags flags=TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding|TextFormatFlags.WordBreak|TextFormatFlags.VerticalCenter;
@@ -675,9 +675,17 @@ namespace VineDock
         {
             rows.Add(r);
             Controls.Add(r);
-
-            LayoutRows();
+            // The real column width arrives in Relayout. Measuring the growing
+            // list at zero width on every Add produced quadratic layout work.
+            if (Width > 0) LayoutRows();
             return r;
+        }
+
+        internal void RemoveRows(SetRow first, SetRow second)
+        {
+            if (rows.Remove(first)) first.Dispose();
+            if (rows.Remove(second)) second.Dispose();
+            LayoutRows();
         }
 
         int layoutWidth;
@@ -907,6 +915,7 @@ namespace VineDock
         public SetDockPreview()
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            SetStyle(ControlStyles.Opaque, true);
             BackColor = SetUi.Content;
             LoadSamples();
             Height = 150;
@@ -1165,14 +1174,27 @@ namespace VineDock
 
     sealed class SetThemePicker : Control, IFlowGrid
     {
-        readonly VineWidget.ThemePalette[] Choices = CuratedThemes();
+        static readonly string[] ThemeIds = { "glass", "midnight", "mist-day", "mist-night", "paper", "invisible" };
+        VineWidget.ThemePalette[] Choices = CuratedThemes();
+        internal bool SelectTheme(string id)
+        {
+            Selected = id;
+            if (Choices.Length == ThemeIds.Length || Array.IndexOf(ThemeIds, VineWidgetTheme.ToWidget(id)) < 0)
+                return false;
+            // A legacy theme appears as an extra last choice until a standard one is picked.
+            string extra = Choices[Choices.Length - 1].Id;
+            Bitmap icon;
+            if (tiles.TryGetValue(extra, out icon)) { tiles.Remove(extra); icon.Dispose(); }
+            Choices = CuratedThemes();
+            hover = keyIndex = -1;
+            return true;
+        }
         static VineWidget.ThemePalette[] CuratedThemes()
         {
             string current=SetUi.ThemeId=="snow"?"paper":SetUi.ThemeId;
-            string[] ids = { "glass", "midnight", "mist-day", "mist-night", "paper", "invisible" };
             var list = new System.Collections.Generic.List<VineWidget.ThemePalette>();
-            foreach (string id in ids) list.Add(VineWidget.Themes.Get(id));
-            if (Array.IndexOf(ids, current) < 0) list.Add(VineWidget.Themes.Get(current));
+            foreach (string id in ThemeIds) list.Add(VineWidget.Themes.Get(id));
+            if (Array.IndexOf(ThemeIds, current) < 0) list.Add(VineWidget.Themes.Get(current));
             return list.ToArray();
         }
         static Font CardNameFont { get { return SetFont.Text(10f,Weight.Semibold); } }
@@ -1181,7 +1203,7 @@ namespace VineDock
         int hover=-1,keyIndex=-1;
         readonly Dictionary<string,Bitmap> tiles=new Dictionary<string,Bitmap>();
         public SetThemePicker(){
-            SetStyle(ControlStyles.Selectable|ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+            SetStyle(ControlStyles.Opaque|ControlStyles.Selectable|ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
             TabStop=true;
             AccessibleName="主题，方向键预览，回车应用";
         }

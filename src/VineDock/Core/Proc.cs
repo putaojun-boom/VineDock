@@ -217,7 +217,7 @@ namespace VineDock
             return found;
         }
 
-        static string QueryImage(uint pid)
+        internal static string QueryImage(uint pid)
         {
             string found = null;
             IntPtr h = OpenProcess(0x1000, false, pid);

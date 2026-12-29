@@ -554,7 +554,7 @@ namespace VineDock
                 // Reload the dock and Mission Control icons so any icons\dark\ variants swap in (or back out).
                 Form dock = DockForm.Instance;
                 if (dock != null && dock.IsHandleCreated)
-                    dock.BeginInvoke(new Action(() => { IconPack.Reset(); MissionControl.ResetIcons(); DockForm.Instance.RefreshIcons(); }));
+                    dock.BeginInvoke(new Action(() => { IconPack.Reset(); MissionControl.IconsChanged(); DockForm.Instance.RefreshIcons(); }));
             }
             catch { }
         }

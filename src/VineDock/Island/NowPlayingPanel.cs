@@ -248,14 +248,13 @@ namespace VineDock
                 if (hits["play"].Contains(p))
                 {
                     if (!CanPlay()) return;
-                    bool shown = MediaFeed.DisplayPlayingFor(media);
-                    try { MediaFeed.TogglePlayPause(media == null ? null : media.Source, shown); } catch { }
+                    try { MediaFeed.TogglePlayPause(media); } catch { }
                     posTick = Environment.TickCount;
                     posPlaying = MediaFeed.DisplayPlayingFor(media);
                     Invalidate();
                 }
-                else if (hits["prev"].Contains(p)) { if (CanPrev()) { try { MediaFeed.Previous(); } catch { } } }
-                else if (hits["next"].Contains(p)) { if (CanNext()) { try { MediaFeed.Next(); } catch { } } }
+                else if (hits["prev"].Contains(p)) { if (CanPrev()) { try { MediaFeed.Previous(media); } catch { } } }
+                else if (hits["next"].Contains(p)) { if (CanNext()) { try { MediaFeed.Next(media); } catch { } } }
                 else if (hits["device"].Contains(p)) { ClosePanel(); TopBar.ShowPanel("sound"); return; }
                 else if (rVol.Contains(p)) { draggingVol = true; SetVol(p.X); }
             }

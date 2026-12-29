@@ -13,6 +13,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
+using SystemActions = VineWidget.SystemActions;
 
 namespace VineDock
 {
@@ -112,15 +113,6 @@ namespace VineDock
                 return n;
             }
             return IntPtr.Zero;
-        }
-
-        static readonly uint SelfPid = (uint)Process.GetCurrentProcess().Id;
-
-        static bool OwnWindow(IntPtr h)
-        {
-            uint pid;
-            NativeMethods.GetWindowThreadProcessId(h, out pid);
-            return pid == SelfPid;
         }
 
         // 1.0.0: do not stop at the first Z-order sibling. Windows' own activation picker skips
@@ -338,28 +330,17 @@ namespace VineDock
         ContextMenuStrip powerMenu;
 
         // ---- system strip: a wide slot inside the fixed dock ----
-        // The tile and the power menu share the same immediate actions.
         void ShowArrangeModeMenu(Item it, int px, int py)
         {
             try
             {
-                if (powerMenu != null) { powerMenu.Dispose(); powerMenu = null; }
-                var menu = new ContextMenuStrip();
-                menu.ShowImageMargin = false;
-                menu.ShowCheckMargin = false;
-                menu.BackColor = Color.FromArgb(32, 38, 48);
-                menu.ForeColor = Color.FromArgb(238, 242, 248);
-                menu.Padding = new Padding(0, 6, 0, 6);
-                menu.Renderer = new PowerMenuRenderer();
-                menu.Font = VineDock.Typography.Text(10f);
+                var menu = CreateToolMenu();
                 ToolStripMenuItem header = new ToolStripMenuItem("整理方式");
                 header.Enabled = false;
                 header.Padding = new Padding(2, 3, 2, 3);
                 menu.Items.Add(header);
                 menu.Items.Add(new ToolStripSeparator());
                 PopulateArrangeModes(menu,menu.Items,ShowArrangeResult,this);
-                powerMenu = menu;
-                menu.Closed += delegate { powerMenuClosedAt = DateTime.Now; StopPowerMenuWatch(); };
                 Point screen = PointToScreen(new Point(px, py));
                 Size size = menu.PreferredSize;
                 Rectangle area = Screen.FromPoint(screen).Bounds;
@@ -367,7 +348,6 @@ namespace VineDock
                 int y = screen.Y - size.Height - 8;
                 if (y < area.Top + 8) y = screen.Y + 8;
                 menu.Show(this, PointToClient(new Point(x, y)));
-                StartPowerMenuWatch();
             }
             catch (Exception ex) { Program.Log(ex); }
         }
@@ -570,9 +550,6 @@ namespace VineDock
         IntPtr powerMouseHook;
         LowLevelMouseProc powerMouseProc;
 
-        [System.Runtime.InteropServices.DllImport("user32.dll")]
-        static extern short GetAsyncKeyState(int vk);
-
         delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
         [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
         static extern IntPtr SetWindowsHookEx(int idHook, LowLevelMouseProc lpfn, IntPtr hMod, uint dwThreadId);
@@ -613,13 +590,14 @@ namespace VineDock
             {
                 if (nCode >= 0 && (int)wParam == 0x0201) // WM_LBUTTONDOWN
                 {
+                    var watched = powerMenu;
                     int mx = System.Runtime.InteropServices.Marshal.ReadInt32(lParam, 0);
                     int my = System.Runtime.InteropServices.Marshal.ReadInt32(lParam, 4);
                     try
                     {
                         BeginInvoke((Action)delegate
                         {
-                            if (powerMenu == null || !powerMenu.Visible) return;
+                            if (watched == null || watched != powerMenu || !watched.Visible) return;
                             if (InsideMenuTree(powerMenu, new Point(mx, my))) return;
                             powerMenu.Close();
                         });
@@ -639,37 +617,40 @@ namespace VineDock
             powerMouseProc = null;
         }
 
-        // A single-row text field for the power menu: Enter applies, Esc drops it, and a press
-        // anywhere else closes the menu (the watch handles that). No separate window any more.
-        ToolStripControlHost CreateMenuField(string initial, Action<string> apply)
+        // All three dock menus share one owner and one outside-click watcher.
+        ContextMenuStrip CreateToolMenu()
         {
-            TextBox inner = new TextBox();
-            inner.BorderStyle = BorderStyle.FixedSingle;
-            inner.BackColor = Color.FromArgb(48, 56, 70);
-            inner.ForeColor = Color.FromArgb(238, 242, 248);
-            inner.Font = VineDock.Typography.Text(9.5f);
-            inner.Text = initial ?? "";
-            inner.TextAlign = HorizontalAlignment.Center;
-            inner.MaxLength = 8;            inner.KeyDown += delegate(object s, KeyEventArgs e)
+            var previous = powerMenu;
+            if (previous != null && !previous.IsDisposed)
             {
-                if (e.KeyCode == Keys.Enter)
-                {
-                    e.SuppressKeyPress = true;
-                    try { apply(inner.Text); } catch { }
-                    if (powerMenu != null) powerMenu.Close();
-                }
-                else if (e.KeyCode == Keys.Escape)
-                {
-                    e.SuppressKeyPress = true;
-                    if (powerMenu != null) powerMenu.Close();
-                }
+                if (previous.Visible) previous.Close();
+                else previous.Dispose();
+            }
+            var menu = new ContextMenuStrip {
+                ShowImageMargin = false, ShowCheckMargin = false,
+                Font = Typography.Text(10f), Padding = new Padding(0, 6, 0, 6)
             };
-            ToolStripControlHost host = new ToolStripControlHost(inner);
-            host.AutoSize = false;
-            host.Margin = new Padding(6, 4, 6, 4);
-            host.Width = 186;
-            host.Height = 28;
-            return host;
+            if (!SystemInformation.HighContrast)
+            {
+                menu.BackColor = Color.FromArgb(32, 38, 48);
+                menu.ForeColor = Color.FromArgb(238, 242, 248);
+                menu.Renderer = new PowerMenuRenderer();
+            }
+            powerMenu = menu;
+            menu.Opened += delegate { StartPowerMenuWatch(); };
+            menu.Closed += delegate {
+                if (powerMenu == menu)
+                {
+                    powerMenu = null;
+                    powerMenuClosedAt = DateTime.Now;
+                    StopPowerMenuWatch();
+                }
+                // The click handler can still run after Closed. Dispose this instance next turn.
+                if (IsHandleCreated && !Disposing && !IsDisposed)
+                    BeginInvoke((Action)menu.Dispose);
+                else menu.Dispose();
+            };
+            return menu;
         }
 
         static ToolStripMenuItem PowerItem(string text, EventHandler onClick)
@@ -679,161 +660,107 @@ namespace VineDock
             return item;
         }
 
+        static readonly int[] CountdownMinutes = { 5, 10, 15, 25, 45, 60 };
+        static readonly int[] ShutdownMinutes = { 30, 60, 120 };
+
+        ToolStripMenuItem TimeMenu(ContextMenuStrip menu, bool shutdown)
+        {
+            if (shutdown && SystemActions.ShutdownRunning)
+                return PowerItem("取消定时关机 " + SystemActions.ShutdownFieldText, delegate { SystemActions.CancelShutdown(null); });
+            if (!shutdown && SystemActions.TimerRunning)
+                return PowerItem("暂停倒计时 " + SystemActions.TimerText, delegate { SystemActions.PauseTimer(); });
+
+            var item = PowerItem(shutdown ? "定时关机" : "倒计时", null);
+            var drop = (ToolStripDropDownMenu)item.DropDown;
+            drop.ShowImageMargin = drop.ShowCheckMargin = false;
+            drop.BackColor = menu.BackColor;
+            drop.ForeColor = menu.ForeColor;
+            drop.Renderer = menu.Renderer;
+            drop.Font = menu.Font;
+            drop.Padding = new Padding(0, 4, 0, 4);
+            drop.MinimumSize = new Size(206, 0);
+
+            var input = new TextBox {
+                BorderStyle = BorderStyle.FixedSingle, Font = Typography.Text(9.5f),
+                Text = shutdown ? SystemActions.ShutdownInput : SystemActions.TimerInput,
+                TextAlign = HorizontalAlignment.Center, MaxLength = 8,
+                AccessibleName = shutdown ? "定时关机时长" : "倒计时时长"
+            };
+            if (!SystemInformation.HighContrast)
+            {
+                input.BackColor = Color.FromArgb(48, 56, 70);
+                input.ForeColor = menu.ForeColor;
+            }
+            Color normal = input.ForeColor;
+            input.TextChanged += delegate { input.ForeColor = normal; };
+            input.KeyDown += delegate(object sender, KeyEventArgs e) {
+                if (e.KeyCode != Keys.Enter && e.KeyCode != Keys.Escape) return;
+                e.SuppressKeyPress = true;
+                if (e.KeyCode == Keys.Escape || ApplyTimeInput(shutdown, input.Text))
+                {
+                    menu.Close();
+                    return;
+                }
+                if (!SystemInformation.HighContrast) input.ForeColor = Color.LightSalmon;
+                input.SelectAll();
+            };
+            drop.Items.Add(new ToolStripControlHost(input) {
+                AutoSize = false, Margin = new Padding(6, 4, 6, 4), Size = new Size(186, 28)
+            });
+            drop.Items.Add(new ToolStripSeparator());
+            foreach (int minutes in shutdown ? ShutdownMinutes : CountdownMinutes)
+            {
+                string value = minutes.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                drop.Items.Add(PowerItem(value + (shutdown ? " 分钟后关机" : " 分钟"),
+                    delegate { ApplyTimeInput(shutdown, value); }));
+            }
+            return item;
+        }
+
+        bool ApplyTimeInput(bool shutdown, string text)
+        {
+            if (shutdown)
+            {
+                int minutes;
+                if (!SystemActions.TryParseShutdownValue(text, out minutes))
+                {
+                    ShowActionToast("定时关机请输入 1 至 1440 分钟");
+                    return false;
+                }
+                if (!SystemActions.ApplyShutdownForMinutes(minutes)) return false;
+                ShowActionToast("定时关机 " + SystemActions.ShutdownFieldText + " 已设置");
+            }
+            else
+            {
+                TimeSpan duration;
+                if (!SystemActions.TryParseDuration(text, out duration))
+                {
+                    ShowActionToast("倒计时请输入 1 秒至 60 分钟");
+                    return false;
+                }
+                SystemActions.SetTimer(duration);
+                ShowActionToast("倒计时 " + SystemActions.TimerText + " 已开始");
+            }
+            return true;
+        }
+
         void ShowPowerMenu(Item it)
         {
             try
             {
-                // Same rule as the widget's overflow menu: dispose the previous menu on the next
-                // open, never from its own Closed event (that tears it down mid-close).
-                if (powerMenu != null) { powerMenu.Dispose(); powerMenu = null; }
-                var menu = new ContextMenuStrip();
-                menu.ShowImageMargin = false;
-                menu.BackColor = Color.FromArgb(32, 38, 48);
-                menu.ForeColor = Color.FromArgb(238, 242, 248);
-                menu.Padding = new Padding(0, 6, 0, 6);
-                menu.Renderer = new PowerMenuRenderer();
-                // One face for the whole menu and both child panels (Settings uses the same family).
-                menu.Font = VineDock.Typography.Text(10f);
-                int submenuWidth = 206;
-
-                // One button now owns everything the tool column used to hold, so the column can
-                // stay four icons wide.
                 Point screen = PointToScreen(new Point((int)(it.Rect.X + it.Rect.Width / 2f), (int)it.Rect.Y));
-                bool timing = VineWidget.SystemActions.TimerRunning;
-                bool scheduled = VineWidget.SystemActions.ShutdownRunning;
-                bool gaming = GameMode.On;
-                bool arranging = DesktopIcons.Arranging || DesktopIcons.Capturing;
-
-                // A preset or a typed value now closes the panel instead of rebuilding it. Rebuilding
-                // turned the row into "取消定时关机 00:29:58", which also meant the menu popped open
-                // again right under the cursor a moment after every pick. The running state lives on
-                // the clock chip in the menu bar, so the panel just gets out of the way.
-                Action dismiss = delegate
-                {
-                    BeginInvoke((Action)delegate
-                    {
-                        if (powerMenu != null) { try { powerMenu.Close(); } catch { } }
-                    });
-                };
-
-                menu.Items.Add(PowerItem("显示桌面（收起窗口，再点尝试撤销）", delegate { BeginInvoke((Action)ToggleDesktop); }));
-                ToolStripMenuItem desktopHint = PowerItem("Win + D 是 Windows 系统快捷键", null);
-                desktopHint.Enabled = false;
-                menu.Items.Add(desktopHint);
-                menu.Items.Add(PowerItem("截图", delegate { try { ScreenCapture.Screenshot(); } catch { } }));
-                menu.Items.Add(PowerItem("录像", delegate { try { ScreenCapture.ToggleRecord(); } catch { } }));
-                menu.Items.Add(new ToolStripSeparator());
-                menu.Items.Add(PowerItem(arranging ? "整理中…" : "整理桌面", delegate
-                {
-                    if (DesktopIcons.Arranging || DesktopIcons.Capturing) return;
-                    DesktopIcons.Arrange(delegate(string status) { ShowArrangeResult(status); });
-                }));
-
-                // Countdown and timed shutdown open a side panel instead of raising a separate window
-                // over the dock: a text field plus the usual durations, all inside the menu.
-                // A child drop-down is built by WinForms with the stock light colour table, so its
-                // left image margin was painted white down the whole panel while the parent menu was
-                // dark. Turn both margins off and hand it the same renderer.
-                Func<ToolStripMenuItem, ToolStripDropDownMenu> darkenDrop = delegate(ToolStripMenuItem owner)
-                {
-                    ToolStripDropDownMenu drop = owner.DropDown as ToolStripDropDownMenu;
-                    if (drop == null) return null;
-                    drop.ShowImageMargin = false;
-                    drop.ShowCheckMargin = false;
-                    drop.BackColor = Color.FromArgb(32, 38, 48);
-                    drop.ForeColor = Color.FromArgb(238, 242, 248);
-                    drop.Renderer = new PowerMenuRenderer();
-                    drop.Padding = new Padding(0, 4, 0, 4);
-                    // Both child panels have to look the same, so they get the parent's own face and
-                    // a shared minimum width. Left to itself each one inherits whatever font the
-                    // stock drop-down was built with, and the two panels came out at different sizes.
-                    drop.Font = menu.Font;
-                    drop.MinimumSize = new Size(submenuWidth, 0);
-                    return drop;
-                };
-                ToolStripMenuItem arrangeModeItem = new ToolStripMenuItem("整理方式");
-                arrangeModeItem.Padding = new Padding(2, 3, 2, 3);
-                darkenDrop(arrangeModeItem);
-                PopulateArrangeModes(menu,arrangeModeItem.DropDownItems,ShowArrangeResult,this);
-                menu.Items.Add(arrangeModeItem);
-                ToolStripMenuItem timingItem = new ToolStripMenuItem(timing ? "停止倒计时 " + VineWidget.SystemActions.TimerText : "倒计时");
-                timingItem.Padding = new Padding(2, 3, 2, 3);
-                if (timing)
-                {
-                    timingItem.Click += delegate { VineWidget.SystemActions.ToggleTimer(); menu.Close(); };
-                }
-                else
-                {
-                    darkenDrop(timingItem);
-                    timingItem.DropDownItems.Add(CreateMenuField(VineWidget.SystemActions.TimerInput, delegate(string text)
-                    {
-                        if (VineWidget.SystemActions.ApplyTimerText(text, true))
-                        {
-                            ShowActionToast("倒计时 " + VineWidget.SystemActions.TimerText + " 已开始");
-                            dismiss();
-                        }
-                    }));
-                    timingItem.DropDownItems.Add(new ToolStripSeparator());
-                    int[] presets = { 5, 10, 15, 25, 45, 60 };
-                    for (int i = 0; i < presets.Length; i++)
-                    {
-                        int minutes = presets[i];
-                        timingItem.DropDownItems.Add(PowerItem(minutes + " 分钟", delegate
-                        {
-                            VineWidget.SystemActions.ApplyTimerMinutes(minutes);
-                            ShowActionToast("倒计时 " + VineWidget.SystemActions.TimerText + " 已开始");
-                            dismiss();
-                        }));
-                    }
-                }
-                menu.Items.Add(timingItem);
-
-                ToolStripMenuItem shutdownItem = new ToolStripMenuItem(scheduled ? "取消定时关机 " + VineWidget.SystemActions.ShutdownFieldText : "定时关机");
-                shutdownItem.Padding = new Padding(2, 3, 2, 3);
-                if (scheduled)
-                {
-                    shutdownItem.Click += delegate { VineWidget.SystemActions.CancelShutdown(null); menu.Close(); };
-                }
-                else
-                {
-                    darkenDrop(shutdownItem);
-                    shutdownItem.DropDownItems.Add(CreateMenuField(VineWidget.SystemActions.ShutdownInput, delegate(string text)
-                    {
-                        if (VineWidget.SystemActions.ApplyShutdownText(text))
-                        {
-                            ShowActionToast("定时关机 " + VineWidget.SystemActions.ShutdownFieldText + " 已设置");
-                            dismiss();
-                        }
-                    }));
-                    shutdownItem.DropDownItems.Add(new ToolStripSeparator());
-                    int[] shutdownPresets = { 30, 60, 120 };
-                    for (int i = 0; i < shutdownPresets.Length; i++)
-                    {
-                        int minutes = shutdownPresets[i];
-                        shutdownItem.DropDownItems.Add(PowerItem(minutes + " 分钟后关机", delegate
-                        {
-                            if(!VineWidget.SystemActions.ApplyShutdownForMinutes(minutes)) return;
-                            ShowActionToast("定时关机 " + VineWidget.SystemActions.ShutdownFieldText + " 已设置");
-                            dismiss();
-                        }));
-                    }
-                }
-                menu.Items.Add(shutdownItem);
-
-                menu.Items.Add(PowerItem(gaming ? "关闭游戏模式" : "游戏模式", delegate { Fullscreen.ToggleGame(); }));
+                var menu = CreateToolMenu();
+                menu.Items.Add(TimeMenu(menu, false));
+                menu.Items.Add(TimeMenu(menu, true));
                 menu.Items.Add(new ToolStripSeparator());
                 menu.Items.Add(PowerItem("睡眠", delegate { PowerActions.Sleep(); }));
-                menu.Items.Add(PowerItem("锁定", delegate { try { Process.Start("rundll32.exe", "user32.dll,LockWorkStation"); } catch { } }));
+                menu.Items.Add(PowerItem("锁定", delegate { SystemActions.LockScreen(); }));
                 menu.Items.Add(new ToolStripSeparator());
-                menu.Items.Add(PowerItem("重启", delegate { VineWidget.SystemActions.RestartComputer(); }));
-                menu.Items.Add(PowerItem("关机", delegate { VineWidget.SystemActions.ShutdownComputer(); }));
+                menu.Items.Add(PowerItem("重启", delegate { SystemActions.RestartComputer(); }));
+                menu.Items.Add(PowerItem("关机", delegate { SystemActions.ShutdownComputer(); }));
                 menu.Items.Add(new ToolStripSeparator());
-                menu.Items.Add(PowerItem("退出 VineDock", delegate { VineWidget.SystemActions.ConfirmExit(); }));
+                menu.Items.Add(PowerItem("退出 VineDock", delegate { SystemActions.ConfirmExit(); }));
 
-                powerMenu = menu;
-                // Remember when it closed: the click that dismisses a popup usually arrives as a
-                // second press on the same button, and without this the menu would reopen at once.
-                menu.Closed += delegate { powerMenuClosedAt = DateTime.Now; StopPowerMenuWatch(); };
                 Size size = menu.PreferredSize;
                 Rectangle area = Screen.FromPoint(screen).Bounds;
                 int x = screen.X - size.Width / 2;
@@ -843,7 +770,6 @@ namespace VineDock
                 // menu by the dock is what makes it actually visible.
                 Point at = new Point(x, Math.Max(area.Top + 8, screen.Y - size.Height - 8));
                 menu.Show(this, PointToClient(at));
-                StartPowerMenuWatch();
             }
             catch (Exception ex) { Program.Log(ex); }
         }

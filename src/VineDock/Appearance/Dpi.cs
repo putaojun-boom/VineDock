@@ -86,14 +86,11 @@ namespace VineDock
         // The complete UI text scale. The 1.20 cap keeps the fixed Settings grid
         // intact at 150/200%; Windows still applies the monitor DPI to the whole
         // window, while this factor only grows the cached font bitmaps.
-        public static float UiTextScale(Screen screen)
+        public static float UiTextScale(Screen screen, int dpi = 0)
         {
-            try
-            {
-                float scale = Of(screen) * SystemTextScale() * TextGain;
-                return Math.Max(1f, Math.Min(1.20f, scale));
-            }
-            catch { return 1f; }
+            // WM_DPICHANGED can arrive before monitor enumeration reflects the move.
+            float factor = dpi > 0 ? dpi / 96f : Of(screen);
+            return Math.Max(1f, Math.Min(1.20f, factor * SystemTextScale() * TextGain));
         }
     }
 }

@@ -331,16 +331,12 @@ namespace VineDock
                 return font;
             }
         }
-        public static Font Copy(float points, Weight weight = Weight.Regular) { return (Font)Get(family, points, weight).Clone(); } // for callers that Dispose: Text() returns a shared cached Font that must never be disposed
 
         // ----- type scale: one set of named roles (Inter) so hierarchy is the same in every window -----
-        public static Font Title() { return Text(15f, Weight.Semibold); }      // page / window titles
         public static Font Heading() { return Text(10f, Weight.Semibold); }    // group headings, list titles
-        public static Font Menu() { return Text(11f); }                        // menu and sidebar items
         public static Font Body() { return Text(10.5f); }                      // rows and labels
         public static Font Secondary() { return Text(10f); }                   // values, shortcuts, subtitles
         public static Font Caption() { return Text(9f); }                      // footnotes, small labels
-        public static Font Label() { return Text(9f, Weight.Semibold); }       // SECTION LABELS
 
         // Fonts for large text (clock peek, big numbers).
         public static Font Display(float points, Weight weight = Weight.Regular) { return Get(displayFamily, points, weight); }

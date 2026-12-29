@@ -31,7 +31,7 @@ namespace VineDock
         }
         [StructLayout(LayoutKind.Sequential)] struct BITMAPINFO { public BITMAPINFOHEADER h; public int c0, c1, c2; }
 
-        const int SRCCOPY = 0x00CC0020, COLORONCOLOR = 3; // nearest neighbour: no blending, so a flat surface stays flat
+        const int SRCCOPY = 0x00CC0020, COLORONCOLOR = 3;
 
         // StretchBlts a screen region into a small 32-bit DIB and returns true when the copy succeeded.
         static bool Blit(int sx, int sy, int sw, int sh, int dw, int dh, out IntPtr bits, out IntPtr hbmp, out IntPtr mem, out IntPtr screen)
@@ -49,50 +49,21 @@ namespace VineDock
             bmi.h.biBitCount = 32;
             bmi.h.biCompression = 0;
             hbmp = CreateDIBSection(mem, ref bmi, 0, out bits, IntPtr.Zero, 0);
-            if (hbmp == IntPtr.Zero || bits == IntPtr.Zero) { Cleanup(IntPtr.Zero, hbmp, mem, screen); return false; }
+            if (hbmp == IntPtr.Zero || bits == IntPtr.Zero) { Cleanup(hbmp, mem, screen); return false; }
             IntPtr old = SelectObject(mem, hbmp);
+            if (old == IntPtr.Zero || old == new IntPtr(-1)) { Cleanup(hbmp, mem, screen); return false; }
             SetStretchBltMode(mem, COLORONCOLOR);
             bool ok = StretchBlt(mem, 0, 0, dw, dh, screen, sx, sy, sw, sh, SRCCOPY);
             SelectObject(mem, old);
-            if (!ok) { Cleanup(bits, hbmp, mem, screen); return false; }
+            if (!ok) { Cleanup(hbmp, mem, screen); return false; }
             return true;
         }
 
-        static void Cleanup(IntPtr bits, IntPtr hbmp, IntPtr mem, IntPtr screen)
+        static void Cleanup(IntPtr hbmp, IntPtr mem, IntPtr screen)
         {
             if (hbmp != IntPtr.Zero) DeleteObject(hbmp);
             if (mem != IntPtr.Zero) DeleteDC(mem);
             if (screen != IntPtr.Zero) ReleaseDC(IntPtr.Zero, screen);
-        }
-
-        // One blit, one buffer scan: is the region a flat black or flat white surface? ~1 ms for the whole call.
-        internal static bool FlatSample(int sx, int sy, int sw, int sh, out bool blank, out bool black)
-        {
-            blank = false; black = false;
-            const int W = 48, H = 32;
-            IntPtr bits, hbmp, mem, screen;
-            if (!Blit(sx, sy, sw, sh, W, H, out bits, out hbmp, out mem, out screen)) return false;
-            try
-            {
-                var buf = new byte[W * H * 4];
-                Marshal.Copy(bits, buf, 0, buf.Length);
-                int minR = 255, minG = 255, minB = 255, maxR = 0, maxG = 0, maxB = 0;
-                long sum = 0;
-                for (int i = 0; i < buf.Length; i += 4)
-                {
-                    int b = buf[i], g = buf[i + 1], r = buf[i + 2]; // BGRA
-                    if (r < minR) minR = r; if (r > maxR) maxR = r;
-                    if (g < minG) minG = g; if (g > maxG) maxG = g;
-                    if (b < minB) minB = b; if (b > maxB) maxB = b;
-                    sum += r + g + b;
-                }
-                long avg = sum / (W * H);
-                blank = (maxR - minR) <= 6 && (maxG - minG) <= 6 && (maxB - minB) <= 6;
-                black = avg < 30;
-                if (blank && !black && avg < 690) blank = false; // flat grey/coloured: a design choice, not a broken surface
-                return true;
-            }
-            finally { Cleanup(bits, hbmp, mem, screen); }
         }
 
         // A screen region scaled down to fit maxW x maxH (aspect kept), for dock thumbnails. Null when the copy failed.
@@ -105,17 +76,30 @@ namespace VineDock
             if (dh < 8) dh = 8;
             IntPtr bits, hbmp, mem, screen;
             if (!Blit(sx, sy, sw, sh, dw, dh, out bits, out hbmp, out mem, out screen)) return null;
+            try { return CopyThumbnail(bits, dw, dh); }
+            finally { Cleanup(hbmp, mem, screen); }
+        }
+
+        internal static Bitmap CopyThumbnail(IntPtr bits, int dw, int dh)
+        {
             Bitmap bmp = null;
             try
             {
                 bmp = new Bitmap(dw, dh, PixelFormat.Format32bppRgb);
                 BitmapData data = bmp.LockBits(new Rectangle(0, 0, dw, dh), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
-                for (int y = 0; y < dh; y++) CopyMemory(data.Scan0 + y * data.Stride, bits + y * dw * 4, (uint)(dw * 4));
-                bmp.UnlockBits(data);
+                try
+                {
+                    int rowBytes = checked(dw * 4);
+                    if (data.Stride == rowBytes)
+                        CopyMemory(data.Scan0, bits, checked((uint)(rowBytes * dh)));
+                    else
+                        for (int y = 0; y < dh; y++)
+                            CopyMemory(data.Scan0 + y * data.Stride, bits + y * rowBytes, (uint)rowBytes);
+                }
+                finally { bmp.UnlockBits(data); }
                 return bmp;
             }
             catch { if (bmp != null) bmp.Dispose(); return null; }
-            finally { Cleanup(bits, hbmp, mem, screen); }
         }
     }
 }

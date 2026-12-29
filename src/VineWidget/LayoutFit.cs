@@ -14,33 +14,6 @@ namespace VineWidget
         // report when this floor is what made a layout fit.
         public const float MinScale = 0.22f;
 
-
-
-        // Height of the cards alone. The gaps between them are a fixed pixel amount that
-        // does not shrink with the cards, so the fit has to reserve them separately instead
-        // of scaling them along with the bodies.
-        public static float Sum(float[] values)
-        {
-            float sum = 0f;
-            if (values == null) return sum;
-            for (int i = 0; i < values.Length; i++) sum += Math.Max(0f, values[i]);
-            return sum;
-        }
-
-        public static float Gaps(float[] values, float gap)
-        {
-            if (values == null || values.Length < 2) return 0f;
-            return (values.Length - 1) * gap;
-        }
-
-        public static float Max(float[] values)
-        {
-            float best = 0f;
-            if (values == null) return best;
-            for (int i = 0; i < values.Length; i++) if (values[i] > best) best = values[i];
-            return best;
-        }
-
         // Uniform scale that fits the whole composition. Cards are equal-scaled so their
         // type keeps its proportions; the result is never above 1 (nothing is enlarged on
         // a big desktop) and never below MinScale (a canvas that small has no good answer,

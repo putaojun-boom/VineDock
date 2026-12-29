@@ -28,7 +28,7 @@ namespace VineDock
         static int scanStart; static volatile bool scanning;
         public static int RunningMs { get { return scanning ? unchecked(Environment.TickCount - scanStart) : 0; } }
         static volatile string[] wanted = new string[0];
-        static readonly Dictionary<string, long> lastVisible = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        static readonly HashSet<string> lastVisible = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         static volatile bool parked; // a game owns the screen: no scan is needed until it lets go
         public static void SetParked(bool value)
         {
@@ -40,13 +40,53 @@ namespace VineDock
         static readonly AutoResetEvent wake = new AutoResetEvent(false);
         static readonly object gate = new object();
         static string configPath;
-        static bool trashFull; static long trashAt;
-        // What kind of thing a pinned target is does not change between scans (a file stays a file, an exe stays
-        // an app), yet classifying costs a File.Exists and sometimes a shell query per target on every pass.
-        // The answer is kept per target for a minute; a target that stops existing is re-asked as soon as its
-        // stamp changes, and a new target has no entry at all and is classified immediately.
-        static readonly Dictionary<string, KeyValuePair<long, Kind?>> kindCache = new Dictionary<string, KeyValuePair<long, Kind?>>(StringComparer.OrdinalIgnoreCase);
-        const int KindTtl = 60000;
+        static bool trashFull; static int? trashAt;
+        // Keep slow drives on a separate schedule, even when a window event
+        // triggers a burst of scans. Local pins refresh on each normal scan.
+        static readonly HashSet<char> slowDrives = new HashSet<char>();
+        static int? slowAt;
+        static string[] driveTargets;
+
+        internal static void ReadPins(Snap next, Snap previous, string[] targets, int now)
+        {
+            bool checkSlow = !slowAt.HasValue || unchecked((uint)(now - slowAt.Value)) >= 10000;
+            if (checkSlow || !ReferenceEquals(driveTargets, targets))
+            {
+                driveTargets = targets;
+                slowDrives.Clear();
+                var checkedDrives = new HashSet<char>();
+                foreach (string path in targets)
+                {
+                    if (path.Length < 3 || path[1] != ':' || !char.IsLetter(path[0])) continue;
+                    char drive = char.ToUpperInvariant(path[0]);
+                    if (!checkedDrives.Add(drive)) continue;
+                    try
+                    {
+                        if (new DriveInfo(drive.ToString()).DriveType != DriveType.Fixed) slowDrives.Add(drive);
+                    }
+                    catch (Exception) { slowDrives.Add(drive); }
+                }
+                if (checkSlow) slowAt = now;
+            }
+            next.Kinds = new Dictionary<string, Kind?>(targets.Length, StringComparer.OrdinalIgnoreCase);
+            next.Stamps = new Dictionary<string, long>(targets.Length, StringComparer.OrdinalIgnoreCase);
+            foreach (string path in targets)
+            {
+                bool slow = path.StartsWith(@"\\", StringComparison.Ordinal) ||
+                    (path.Length > 2 && path[1] == ':' && slowDrives.Contains(char.ToUpperInvariant(path[0])));
+                Kind? value;
+                long stamp;
+                if (!checkSlow && slow && previous != null && previous.Kinds.TryGetValue(path, out value))
+                    stamp = previous.Stamps[path];
+                else
+                {
+                    Kind k;
+                    value = DockForm.InspectTarget(path, out k, out stamp) ? (Kind?)k : null;
+                }
+                next.Kinds[path] = value;
+                next.Stamps[path] = stamp;
+            }
+        }
 
         public static Snap Latest { get { return latest; } }
         public static void Kick() { wake.Set(); }
@@ -122,45 +162,21 @@ namespace VineDock
             lock (gate)
             {
                 var s = new Snap();
-                long now = Environment.TickCount;
-                s.Running = DockForm.EnumerateRunningWindows(wanted, lastVisible.Keys.ToArray());
-                // Remember every exe that ever showed a real window. If its window is destroyed later, the process
-                // fallback above keeps the dock icon (and its dot) instead of pretending the app exited.
+                int now = Environment.TickCount;
+                ReadPins(s, latest, wanted, now);
+                s.Running = DockForm.EnumerateRunningWindows(s.Stamps, lastVisible);
                 foreach (var kv in s.Running)
                 {
-                    bool visible = false;
                     foreach (IntPtr h in kv.Value)
-                        if (DockForm.IsWindowVisible(h)) { visible = true; break; }
-                    if (visible) lock (lastVisible) lastVisible[kv.Key] = now;
+                        if (DockForm.IsWindowVisible(h)) { lastVisible.Add(kv.Key); break; }
                 }
-                lock (lastVisible)
+                // SHQueryRecycleBin may wake sleeping drives.
+                if (!trashAt.HasValue || unchecked((uint)(now - trashAt.Value)) >= 30000)
                 {
-                    foreach (string key in lastVisible.Keys.ToArray())
-                        if (!s.Running.ContainsKey(key) && !DockForm.IsProcessRunning(key)) lastVisible.Remove(key);
+                    trashFull = RecycleBin.IsFull();
+                    trashAt = now;
                 }
-                // SHQueryRecycleBin walks every drive, and a sleeping or network volume makes that call slow.
-                // The bin's "is it full" badge only has to be right within half a minute, so the answer is
-                // cached for 30 s instead of 3 s.
-                if (trashAt == 0 || now - trashAt > 30000) { trashFull = RecycleBin.IsFull(); trashAt = now == 0 ? 1 : now; }
                 s.TrashFull = trashFull;
-                s.Kinds = new Dictionary<string, Kind?>(StringComparer.OrdinalIgnoreCase);
-                s.Stamps = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
-                foreach (string t in wanted)
-                {
-                    KeyValuePair<long, Kind?> hit;
-                    Kind? kind;
-                    if (kindCache.TryGetValue(t, out hit) && now - hit.Key >= 0 && now - hit.Key < KindTtl) kind = hit.Value;
-                    else
-                    {
-                        Kind k;
-                        kind = DockForm.TryClassify(t, out k) ? (Kind?)k : null;
-                        kindCache[t] = new KeyValuePair<long, Kind?>(now, kind);
-                    }
-                    s.Kinds[t] = kind;
-                    s.Stamps[t] = DockForm.FileStamp(t);
-                }
-                if (kindCache.Count > s.Kinds.Count)
-                    foreach (string t in kindCache.Keys.ToArray()) if (!s.Kinds.ContainsKey(t)) kindCache.Remove(t);
                 foreach (string t in s.Running.Keys) if (!s.Stamps.ContainsKey(t)) s.Stamps[t] = DockForm.FileStamp(t);
                 try { s.ConfigStamp = configPath != null && File.Exists(configPath) ? File.GetLastWriteTime(configPath) : DateTime.MinValue; } catch { }
                 var sb = new System.Text.StringBuilder();
@@ -198,7 +214,6 @@ namespace VineDock
         {
             Snap s = latest; long v;
             if (s != null && target != null && s.Stamps.TryGetValue(target, out v)) return v;
-            if (string.IsNullOrEmpty(target) || target.Length < 3 || target[1] != ':') return 0; // FileStamp is 0 for these anyway
             return 0; // The next background scan will publish the stamp. Never probe a drive on the UI thread.
         }
     }

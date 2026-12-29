@@ -15,7 +15,6 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
-using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 
 namespace VineDock
@@ -49,6 +48,42 @@ namespace VineDock
         {
             try { LensCache.Clear(); } catch { }
             try { lock(glowStates) glowStates.Clear(); } catch { }
+        }
+
+        // The blur and the sharp crop have the same owner and lifetime. Discard
+        // only that owner's lens surfaces when a panel closes or moves.
+        internal static void ReleaseBackdrop(ref Bitmap blur, ref Bitmap sharp)
+        {
+            if (blur != null)
+            {
+                LensCache.Release(blur);
+                blur.Dispose();
+                blur = null;
+            }
+            if (sharp != null) { sharp.Dispose(); sharp = null; }
+        }
+
+        internal static void ReplaceBackdrop(ref Bitmap blur, ref Bitmap sharp,
+            Bitmap blurred, Bitmap shot, Rectangle source, Size size)
+        {
+            Bitmap next = null, detail = null;
+            try
+            {
+                var dest = new Rectangle(Point.Empty, size);
+                next = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppPArgb);
+                using (var g = Graphics.FromImage(next)) g.DrawImage(blurred, dest, source, GraphicsUnit.Pixel);
+                detail = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppPArgb);
+                using (var g = Graphics.FromImage(detail)) g.DrawImage(shot, dest, source, GraphicsUnit.Pixel);
+                ReleaseBackdrop(ref blur, ref sharp);
+                blur = next;
+                sharp = detail;
+                next = detail = null;
+            }
+            finally
+            {
+                if (next != null) next.Dispose();
+                if (detail != null) detail.Dispose();
+            }
         }
 
         public static PointF PointerIn(Rectangle screenRect)
@@ -257,13 +292,6 @@ namespace VineDock
                     g.DrawPath(rim, path);
             }
             g.Restore(state);
-        }
-
-        // Theme swatch / widget card: same material, no desktop texture behind it.
-        public static void DrawSynthetic(Graphics g, RectangleF rect, float radius, bool light,
-            bool hot, PointF pointer, float strength = 1f)
-        {
-            Draw(g, rect, radius, null, Point.Empty, light, hot, pointer, strength);
         }
 
         // A card for the desktop widgets.
@@ -648,23 +676,22 @@ namespace VineDock
             public int Last;
         }
 
-        static readonly Dictionary<string, GlowState> glowStates = new Dictionary<string, GlowState>();
+        static readonly Dictionary<Rectangle, GlowState> glowStates = new Dictionary<Rectangle, GlowState>();
 
         static GlowState GlowFor(RectangleF rect, PointF pointer)
         {
-            string key = ((int)Math.Round(rect.X)) + ":" + ((int)Math.Round(rect.Y)) + ":"
-                + ((int)Math.Round(rect.Width)) + ":" + ((int)Math.Round(rect.Height));
+            Rectangle key = Rectangle.Round(rect);
             GlowState st;
             if (!glowStates.TryGetValue(key, out st))
             {
                 if (glowStates.Count >= 48)
                 {
-                    string oldest=null; uint age=0; int now=Environment.TickCount;
+                    Rectangle? oldest=null; uint age=0; int now=Environment.TickCount;
                     foreach(var kv in glowStates) {
                         uint elapsed=unchecked((uint)(now-kv.Value.Last));
                         if(oldest==null || elapsed>age){oldest=kv.Key;age=elapsed;}
                     }
-                    if(oldest!=null)glowStates.Remove(oldest);
+                    if(oldest.HasValue)glowStates.Remove(oldest.Value);
                 }
                 st = new GlowState { Glow = 0.35f, Smooth = new PointF(rect.X + rect.Width * 0.5f, rect.Y + rect.Height * 0.5f), Has = false };
                 glowStates[key] = st;
@@ -689,71 +716,100 @@ namespace VineDock
         // A rounded body with a graded edge magnification. It is intentionally cached:
         // the wallpaper does not change while a panel is open, so the expensive pixel
         // work is paid once at panel size, not once per animation frame.
-        static class LensCache
+        internal static class LensCache
         {
+            // A grid of small tiles can reuse all of its lenses without raising
+            // the pixel budget. Large surfaces still evict by total byte cost.
+            const int MaxEntries = 12;
+            const int MaxPixels = 1600000;
+            const int Budget = 2 * MaxPixels;
             sealed class Entry
             {
-                public string Key;
-                // Weak: the cache must not pin a stale backdrop. A 4K capture is ~33 MB, and
-                // ten strong entries kept whole-screen captures alive long after their panel closed.
-                public WeakReference Source;
-                public WeakReference Sharp;
+                public Rectangle Bounds;
+                public int Radius, Pixels;
+                public Point Origin;
+                public WeakReference Source, Sharp;
                 public Bitmap Lens;
-                public int Last;
             }
 
-            static readonly List<Entry> entries = new List<Entry>();
+            // Ordered from least to most recently used on the painting thread.
+            static readonly List<Entry> entries = new List<Entry>(MaxEntries);
+            static int pixels;
+
+            static void Remove(int index)
+            {
+                Entry old = entries[index];
+                entries.RemoveAt(index);
+                pixels -= old.Pixels;
+                old.Lens.Dispose();
+            }
 
             public static Bitmap Get(Bitmap source, Bitmap sharp, RectangleF rect, float radius, Point origin)
             {
                 if (source == null) return null;
-                // The body stays blurred; the sharp capture is only used for a narrow
-                // bevel ring, so text and icons on the desktop never become readable
-                // through the sheet.
-                string key = RuntimeHelpers.GetHashCode(source) + ":" + RuntimeHelpers.GetHashCode(sharp) + ":"
-                    + (int)Math.Round(rect.X) + ":" + (int)Math.Round(rect.Y) + ":"
-                    + (int)Math.Round(rect.Width) + ":" + (int)Math.Round(rect.Height) + ":"
-                    + origin.X + ":" + origin.Y + ":" + ((int)Math.Round(radius));
-                int now = Environment.TickCount;
-                for (int i = 0; i < entries.Count; i++)
+                Rectangle bounds = Rectangle.Round(rect);
+                int w = Math.Max(4, bounds.Width), h = Math.Max(4, bounds.Height);
+                if ((long)w * h > MaxPixels) return null;
+                int roundedRadius = (int)Math.Round(radius);
+                for (int i = entries.Count - 1; i >= 0; i--)
                 {
                     Entry e = entries[i];
-                    if (e.Key == key && e.Lens != null && ReferenceEquals(e.Source.Target, source) && ReferenceEquals(e.Sharp.Target, sharp))
+                    object backdrop = e.Source.Target;
+                    object detail = e.Sharp == null ? null : e.Sharp.Target;
+                    if (backdrop == null || (e.Sharp != null && detail == null))
                     {
-                        e.Last = now;
-                        return e.Lens;
+                        Remove(i);
+                        continue;
                     }
+                    if (e.Bounds != bounds || e.Origin != origin || e.Radius != roundedRadius ||
+                        !ReferenceEquals(backdrop, source) || !ReferenceEquals(detail, sharp)) continue;
+                    if (i != entries.Count - 1)
+                    {
+                        entries.RemoveAt(i);
+                        entries.Add(e);
+                    }
+                    return e.Lens;
                 }
 
-                Bitmap lens;
-                try { lens = Build(source, sharp, rect, radius, origin); }
-                catch { return null; }
-                if (lens == null) return null;
-
-                entries.Add(new Entry { Key = key, Source = new WeakReference(source), Sharp = new WeakReference(sharp), Lens = lens, Last = now });
-                while (entries.Count > 4)
+                int cost = w * h;
+                while (entries.Count >= MaxEntries || pixels + cost > Budget) Remove(0);
+                Bitmap lens = null;
+                try
                 {
-                    int oldest = 0;
-                    for (int i = 1; i < entries.Count; i++) if (entries[i].Last < entries[oldest].Last) oldest = i;
-                    Entry dead = entries[oldest];
-                    entries.RemoveAt(oldest);
-                    try { dead.Lens.Dispose(); } catch { }
+                    lens = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
+                    Build(lens, source, sharp, rect, radius, origin);
+                    entries.Add(new Entry {
+                        Bounds = bounds, Origin = origin, Radius = roundedRadius, Pixels = cost,
+                        Source = new WeakReference(source), Sharp = sharp == null ? null : new WeakReference(sharp),
+                        Lens = lens
+                    });
+                    pixels += cost;
+                    return lens;
                 }
-                return lens;
+                catch
+                {
+                    if (lens != null) lens.Dispose();
+                    return null;
+                }
+            }
+
+            internal static void Release(Bitmap source)
+            {
+                for (int i = entries.Count - 1; i >= 0; i--)
+                {
+                    var target = entries[i].Source.Target;
+                    if (target == null || ReferenceEquals(target, source)) Remove(i);
+                }
             }
 
             public static void Clear()
             {
-                foreach (Entry e in entries) { try { e.Lens.Dispose(); } catch { } }
-                entries.Clear();
+                while (entries.Count != 0) Remove(entries.Count - 1);
             }
 
-            static Bitmap Build(Bitmap source, Bitmap sharp, RectangleF rect, float radius, Point origin)
+            static void Build(Bitmap bmp, Bitmap source, Bitmap sharp, RectangleF rect, float radius, Point origin)
             {
-                int w = Math.Max(4, (int)Math.Round(rect.Width));
-                int h = Math.Max(4, (int)Math.Round(rect.Height));
-                if (w * h > 1600000) return null;
-                Bitmap bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
+                int w = bmp.Width, h = bmp.Height;
                 using (Graphics g = Graphics.FromImage(bmp))
                 {
                     g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -806,7 +862,6 @@ namespace VineDock
                     }
                 }
 
-                return bmp;
             }
         }
 

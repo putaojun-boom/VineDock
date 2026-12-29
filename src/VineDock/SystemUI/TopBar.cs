@@ -371,15 +371,9 @@ namespace VineDock
         }
 
         readonly Timer timer = new Timer();
-        // Top-bar presence is a small state machine, not a per-tick Visible toggle:
-        // Dwell before the desktop panel appears, and a short grace period before it leaves again,
-        // so a 100 ms poll can never make the strip strobe. Foreground tracking runs even while hidden.
-        DateTime desktopTopSince = DateTime.MinValue;
-        DateTime desktopLeaveSince = DateTime.MinValue;
+        readonly AccountPic profile = new AccountPic();
+        bool profileStarted;
         DateTime immersiveTopSince = DateTime.MinValue;
-        // FillActive may move/resize a borderless player to remove a client-area inset. Some players
-        // (Kazumi) answer every SetWindowPos with another layout pass, so doing it on every 100 ms tick
-        // made the whole fullscreen picture strobe. Do it once per fullscreen window, after it settles.
         readonly Font regular = Typography.Text(9.25f, Weight.Medium);
         readonly Font small = Typography.Text(8.5f, Weight.Medium);
         readonly Font badgeFont = Typography.Text(6.5f, Weight.Semibold);
@@ -494,10 +488,16 @@ namespace VineDock
         string panelId;
         int openMenu = -1;
         int hoverTitle = -1;
-        int tick;
-        string lastKey;
+        const int ActiveInterval = 100;
+        int lastStatsAt, lastStatusAt;
+        bool bluetoothStarted;
+        BarState lastState;
+        bool barDirty = true;
+        RateLabel download, upload;
 
         IntPtr target = IntPtr.Zero;
+        IntPtr lastForeground;
+        uint lastForegroundPid;
         string targetExe;
         string appName = "Desktop";
         static IntPtr escHook;
@@ -540,8 +540,6 @@ namespace VineDock
 
             Rectangle screen = BarScreen().Bounds;
             Bounds = new Rectangle(screen.Left, screen.Top, screen.Width, BarHeight);
-            DockClamp.BarBottom = Bounds.Bottom;
-            DockClamp.Monitor = screen;
 
             Theme.Refresh();
             SystemInfo.UpdateFast();
@@ -550,22 +548,39 @@ namespace VineDock
             if (firstVol >= 0) volumePercent = (int)Math.Round(firstVol * 100);
             volumeMuted = Audio.Muted;
 
-            Panels.Navigate += id => { if (iconRects.ContainsKey(id) || id == "nightlight" || id == "apps") TogglePanel(id); };
-
-            timer.Interval = 100;
+            Panels.Navigate += NavigatePanel;
+            GameMode.Changed += OnGameModeChanged;
+            lastStatsAt = lastStatusAt = Environment.TickCount;
+            timer.Interval = ActiveInterval;
             timer.Tick += (s, e) => Tick();
             timer.Start();
-            GameMode.Changed += delegate
-            {
-                // Same reason as the dock's switch: this can arrive on the input-hook thread, and stopping a
-                // WinForms timer or hiding a window from there would block it on the UI thread.
-                try
-                {
-                    if (IsHandleCreated && !IsDisposed) BeginInvoke((Action)(() => { if (!IsDisposed) { if (GameMode.On) Suspend(); else Resume(); } }));
-                    else { if (GameMode.On) Suspend(); else Resume(); }
-                }
-                catch (Exception ex) { Program.Log(ex); }
-            };
+        }
+
+        void NavigatePanel(string id)
+        {
+            if (!Disposing && !IsDisposed && !GameMode.On &&
+                (iconRects.ContainsKey(id) || id == "nightlight" || id == "apps")) TogglePanel(id);
+        }
+
+        void OnGameModeChanged()
+        {
+            // The input hook may run on a different thread.
+            if (IsDisposed || Disposing || !IsHandleCreated) return;
+            try { BeginInvoke((Action)ApplyGameMode); }
+            catch (InvalidOperationException) { } // Handle destroyed during shutdown.
+        }
+
+        void ApplyGameMode()
+        {
+            if (IsDisposed || Disposing) return;
+            if (GameMode.On) Suspend(); else Resume();
+        }
+
+        void ProfileReady()
+        {
+            if (IsDisposed || Disposing || !IsHandleCreated) return;
+            try { BeginInvoke((Action)delegate { barDirty = true; }); }
+            catch (InvalidOperationException) { }
         }
 
         // Always (re)opens the panel, e.g. when files arrive from Explorer's right-click menu.
@@ -574,7 +589,7 @@ namespace VineDock
             if (panel == null || panelId != id) { TogglePanel(id); return; }
             ClosePanel();
             var t = new Timer { Interval = 450 };
-            t.Tick += (s, e) => { t.Stop(); t.Dispose(); if (panel == null || panelId != id) TogglePanel(id); };
+            t.Tick += (s, e) => { t.Stop(); t.Dispose(); if (!IsDisposed && !Disposing && !GameMode.On && (panel == null || panelId != id)) TogglePanel(id); };
             t.Start();
         }
 
@@ -698,11 +713,8 @@ namespace VineDock
         {
             try
             {
-                if (surface != null) { surface.Dispose(); surface = null; }
-                Rectangle screen = BarScreen().Bounds;
-                Bounds = new Rectangle(screen.Left, screen.Top, screen.Width, BarHeight);
-                ApplyReservation();
-                Redraw();
+                if (GameMode.On || IsDisposed) return;
+                Reposition();
             }
             catch { }
         }
@@ -732,12 +744,28 @@ namespace VineDock
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
+            if (!profileStarted) { profileStarted = true; profile.Start(ProfileReady); }
+            if (!GameMode.On && !timer.Enabled) timer.Start();
             ApplyReservation();
             Redraw();
         }
 
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == 0x02E0)
+            {
+                // The strip spans its configured screen. Never take the generic
+                // WinForms suggested window size or scale our hit regions twice.
+                if (!GameMode.On && !dpiQueued && IsHandleCreated)
+                {
+                    dpiQueued = true;
+                    BeginInvoke(new Action(delegate {
+                        dpiQueued = false;
+                        if (!IsDisposed && !GameMode.On) Reposition();
+                    }));
+                }
+                return;
+            }
             if (m.Msg == (int)TopBarReserve.Message)
                 TopBarReserve.HandleCallback((int)m.WParam);
             base.WndProc(ref m);
@@ -745,7 +773,10 @@ namespace VineDock
 
         protected override void OnVisibleChanged(EventArgs e){
             base.OnVisibleChanged(e);
-            if(Visible && IsHandleCreated)ZOrder.StackBar(Handle);
+            if(Visible && IsHandleCreated) {
+                DockClamp.SetBar(BarScreen().Bounds,Bounds.Bottom);
+                ZOrder.StackBar(Handle);
+            } else if (Current == this) DockClamp.SetBar(Rectangle.Empty,0);
         }
 
         // The display the menu bar and island live on: @bar-monitor in dock.txt (a display device name), else the main display.
@@ -765,6 +796,12 @@ namespace VineDock
         {
             if (disposing)
             {
+                Panels.Navigate -= NavigatePanel;
+                GameMode.Changed -= OnGameModeChanged;
+                ZOrder.Forget(this);
+                if (Current == this) { Current = null; DockClamp.SetBar(Rectangle.Empty,0); }
+                if (escBar == this) ReleaseEscHook();
+                profile.Dispose();
                 // RC5 / 05B: Control.Handle must not be read while the form is going away.
                 // Once the window is destroyed (or the form is already disposed) the getter
                 // calls CreateHandle on a disposed control and throws
@@ -778,22 +815,26 @@ namespace VineDock
                 timer.Dispose();
                 if (popup != null) popup.Close();
                 if (panel != null) panel.Close();
-                if (surface != null) { surface.Dispose(); surface = null; }
+                ReleaseSurface();
             }
             base.Dispose(disposing);
         }
 
         // ---------- polling ----------
 
-        // Spans the top of whichever display is the main one now (it can change: a laptop panel, an external monitor, a new
-        // resolution). The strip is a pure overlay by default and never changes the desktop work area.
+        bool dpiQueued;
         internal void Reposition()
         {
             Rectangle screen = BarScreen().Bounds;
             var want = new Rectangle(screen.Left, screen.Top, screen.Width, BarHeight);
-            Bounds = want;
-            DockClamp.BarBottom = Bounds.Bottom;
-            DockClamp.Monitor = screen;
+            if (Bounds != want)
+            {
+                CloseMenu();
+                ClosePanel();
+                gapLeft = gapRight = 0;
+                Bounds = want;
+            }
+            if (Visible) DockClamp.SetBar(screen, Bounds.Bottom);
             ApplyReservation();
             Redraw();
         }
@@ -832,7 +873,15 @@ namespace VineDock
             return CallNextHookEx(escHook, nCode, wParam, lParam);
         }
 
-        void EnsureEscHotkey(bool anyFs)
+        static void ReleaseEscHook()
+        {
+            if (escHook != IntPtr.Zero && !UnhookWindowsHookEx(escHook)) return;
+            escHook = IntPtr.Zero;
+            escBar = null;
+            escProc = null;
+        }
+
+        void EnsureEscHotkey()
         {
             // Install once and keep it: Esc is only consumed while we own a forced fullscreen; apps keep
             // their own Esc/F11 handling, which is what prevents Flutter players like Kazumi from being
@@ -851,7 +900,7 @@ namespace VineDock
         internal void EnsureForcedFullscreenHook()
         {
             if (IsDisposed || !IsHandleCreated) return;
-            EnsureEscHotkey(true);
+            EnsureEscHotkey();
         }
 
         // A game owns the screen: the bar is not on it, so its 100 ms poll has nothing to ask Windows. Stopping
@@ -862,11 +911,11 @@ namespace VineDock
         {
             timer.Stop();
             if (IsHandleCreated) TopBarReserve.Detach(Handle);
-            DockClamp.BarBottom = 0;
+            DockClamp.SetBar(Rectangle.Empty, 0);
             try { CloseMenu(); ClosePanel(); } catch { }
             if (Visible) Hide();
-            lastKey = null;
-            if (escHook != IntPtr.Zero && !WindowFullscreen.AnyOn()) { try { UnhookWindowsHookEx(escHook); } catch { } escHook = IntPtr.Zero; }
+            ReleaseSurface();
+            if (escBar == this && !WindowFullscreen.AnyOn()) ReleaseEscHook();
         }
 
         // The game let go: let the next tick put the bar back. Tick already knows from the settings whether the
@@ -874,37 +923,45 @@ namespace VineDock
         // EnsureEscHotkey call from Tick, so nothing is forced back that the current state does not want.
         internal void Resume()
         {
-            lastKey = null;
+            barDirty = true;
+            if(IsDisposed||Disposing||!IsHandleCreated||GameMode.On)return;
             if (!timer.Enabled) timer.Start();
-            if(IsDisposed||!IsHandleCreated||GameMode.On)return;
             var screen=BarScreen().Bounds;
             var targetBounds=new Rectangle(screen.Left,screen.Top,screen.Width,BarHeight);
             if(Bounds!=targetBounds)Reposition();
-            else {DockClamp.BarBottom=Bounds.Bottom;ApplyReservation();TopBarReserve.Recheck();}
+            else {if (Visible) DockClamp.SetBar(screen, Bounds.Bottom);ApplyReservation();TopBarReserve.Recheck();}
             Tick();
+        }
+
+        internal static int PollInterval(bool interacting, bool timing, DateTime now)
+        {
+            if (interacting || timing || (now.Second == 59 && now.Millisecond >= 750)) return ActiveInterval;
+            return 250;
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            if (timer != null && timer.Enabled && timer.Interval != ActiveInterval)
+                timer.Interval = ActiveInterval;
         }
 
         void Tick()
         {
-            if (GameMode.On) return;
+            if (GameMode.On) { Suspend(); return; }
             if (Fullscreen.Active)
             {
                 immersiveTopSince = DateTime.MinValue;
-                if (Visible) { CloseMenu(); ClosePanel(); Hide(); lastKey = null; }
+                if (Visible) { CloseMenu(); ClosePanel(); Hide(); barDirty = true; }
+                if (timer.Interval != ActiveInterval) timer.Interval = ActiveInterval;
                 return;
             }
-            tick++;
             var screenBounds = BarScreen().Bounds;
             if (screenBounds.Width != Width || screenBounds.Left != Left || screenBounds.Top != Top) Reposition();
             UpdateForeground();
 
-            bool nativeFs = WindowFullscreen.AnyOn();
-            // A normal maximized window (framed or borderless, at the work-area edge) is not fullscreen.
-            // It used to count as immersive whenever the reservation was off, which is why ESC back to a
-            // maximized player left the menu bar hidden. Only a real full-monitor window or our own
-            // forced fullscreen may push the bar off screen.
-            bool immersive = nativeFs;
-            EnsureEscHotkey(nativeFs);
+            bool immersive = WindowFullscreen.AnyOn();
+            EnsureEscHotkey();
 
             NativeMethods.POINT cursor;
             NativeMethods.GetCursorPos(out cursor);
@@ -914,15 +971,12 @@ namespace VineDock
                 && cursor.Y >= Bounds.Top && cursor.Y <= Bounds.Top + 3;
             bool menuOpen = popup != null || openMenu >= 0;
             bool panelOpen = panel != null || cc != null || nowPlaying != null;
-            bool desktopIdle = target == IntPtr.Zero && string.Equals(appName, "桌面", StringComparison.Ordinal);
             bool show;
 
             if (immersive)
             {
                 // A fullscreen app owns the display. Keep the strip tucked away until the pointer rests at
                 // the very top edge (or a menu/panel was already opened), so video is never permanently covered.
-                desktopTopSince = DateTime.MinValue;
-                desktopLeaveSince = DateTime.MinValue;
                 if (onBar || menuOpen || panelOpen)
                 {
                     immersiveTopSince = DateTime.MinValue;
@@ -939,52 +993,47 @@ namespace VineDock
                     show = false;
                 }
             }
-            else if (desktopIdle)
-            {
-                // Keep the bar visible on the desktop. Explorer's icon grid starts below
-                // the reserved strip, so the first row is no longer covered.
-                desktopTopSince = DateTime.MinValue;
-                desktopLeaveSince = DateTime.MinValue;
-                immersiveTopSince = DateTime.MinValue;
-                show = true;
-            }
             else
             {
-                // A normal app is in front: the bar belongs on screen. This also cancels any pending
-                // desktop reveal so switching back to the desktop starts from a clean hidden state.
-                desktopTopSince = DateTime.MinValue;
-                desktopLeaveSince = DateTime.MinValue;
                 immersiveTopSince = DateTime.MinValue;
                 show = true;
             }
 
             if (!show)
             {
+                if (timer.Interval != ActiveInterval) timer.Interval = ActiveInterval;
                 if (Visible)
                 {
                     CloseMenu();
                     ClosePanel();
                     Hide();
-                    lastKey = null;
+                    barDirty = true;
                 }
                 return;
             }
             if (!Visible)
             {
                 Show();
-                lastKey = null;
-                Redraw();
+                barDirty = true;
             }
 
-            if (tick % 50 == 0)
+            // Sample by elapsed time. Pointer activity changes the poll interval,
+            // never the half-second meter or five-second device cadence.
+            int now = Environment.TickCount;
+            bool slow = Fullscreen.Due(now, lastStatusAt, 5000);
+            if (slow)
             {
+                lastStatusAt = now;
                 bool wasLight = Theme.Light;
                 Theme.Refresh();
                 if (wasLight != Theme.Light) WindowTheme.ThemeChanged();
-                if (wasLight != Theme.Light && DockForm.Instance != null) { IconPack.Reset(); MissionControl.ResetIcons(); DockForm.Instance.RefreshIcons(); }
+                if (wasLight != Theme.Light && DockForm.Instance != null) { IconPack.Reset(); MissionControl.IconsChanged(); DockForm.Instance.RefreshIcons(); }
+                SystemInfo.UpdateNet();
             }
-            if (tick % 5 == 0)
+            if (slow || !bluetoothStarted) { PollBluetooth(); bluetoothStarted = true; }
+            if (Fullscreen.Due(now, lastStatsAt, 500))
             {
+                lastStatsAt = now;
                 SystemInfo.UpdateFast();
                 // A failed read answers -1. Storing that as "0 %" painted the mute glyph for half a
                 // second every time the endpoint was re-opened — and opening the sound panel is
@@ -995,20 +1044,13 @@ namespace VineDock
                 if (volume >= 0) { volumePercent = (int)Math.Round(volume * 100); volumeMiss = 0; }
                 else if (++volumeMiss >= 10) volumePercent = 0;
                 volumeMuted = Audio.Muted;
-            }
-            if (tick % 50 == 0) SystemInfo.UpdateNet();
-            if (tick % 50 == 1) PollBluetooth();
-            if (tick % 5 == 0)
-            {
                 bool xd = SetCfg.GetBool("stats-disk", false), xn = SetCfg.GetBool("stats-net", false);
                 if (xd || xn) SystemInfo.UpdateExtra(xd, xn);
             }
 
-            NativeMethods.POINT p;
-            NativeMethods.GetCursorPos(out p);
-            Point local = PointToClient(new Point(p.X, p.Y));
+            Point local = PointToClient(screenPoint);
             int hover = -1;
-            if (local.Y >= 0 && local.Y < BarHeight)
+            if (local.Y >= 0 && local.Y < Height)
             {
                 for (int i = 0; i < titleRects.Length; i++)
                     if (titleRects[i].Contains(local.X, local.Y)) { hover = i; break; }
@@ -1016,17 +1058,11 @@ namespace VineDock
             hoverTitle = hover;
             if (popup != null && hover >= 0 && hover != openMenu) OpenMenu(hover); // slide between menus like macOS
 
-            string key = string.Join("|", DateTime.Now.ToString("M月d日 ddd HH:mm"), appName, hoverTitle, openMenu, Theme.Current, Appearance.Custom.ToArgb(), Theme.Light, DarkBarText, BarOpacity,
-                SystemInfo.BatteryPercent, SystemInfo.Charging, SystemInfo.OnAc,
-                SystemInfo.Net, ExtraStatsKey(), Feed.Unread, volumePercent, volumeMuted, BtState,
-                // Seconds tick in the timer / shutdown chips, so their text is part of the repaint key.
-                VineWidget.SystemActions.TimerRunning ? VineWidget.SystemActions.TimerText : "",
-                VineWidget.SystemActions.ShutdownRunning ? VineWidget.SystemActions.ShutdownFieldText : "");
-            if (key != lastKey)
-            {
-                lastKey = key;
-                Redraw();
-            }
+            DateTime wall = DateTime.Now;
+            if (BarChanged(wall)) Redraw();
+            int delay = PollInterval(onBar || menuOpen || panelOpen || immersive,
+                lastState.Countdown > 0 || lastState.Shutdown > 0, wall);
+            if (timer.Interval != delay) timer.Interval = delay;
         }
 
         // Bluetooth status icon: 0 off (or no radio), 1 on, 2 a device is connected.
@@ -1050,11 +1086,15 @@ namespace VineDock
         void UpdateForeground()
         {
             IntPtr fg = Win32.GetForegroundWindow();
-            if (fg == IntPtr.Zero || fg == target) return;
-
+            if (fg == IntPtr.Zero) return;
             uint pid;
             NativeMethods.GetWindowThreadProcessId(fg, out pid);
-            if (pid == self) return; // our own menus, island and search
+            if (pid == 0 || pid == self) return;
+            // Shell windows deliberately have no app target. Remember the actual
+            // foreground window separately to avoid querying its class every tick.
+            if (fg == lastForeground && pid == lastForegroundPid) return;
+            lastForeground = fg;
+            lastForegroundPid = pid;
 
             var cls = new System.Text.StringBuilder(64);
             NativeMethods.GetClassName(fg, cls, cls.Capacity);
@@ -1123,33 +1163,110 @@ namespace VineDock
 
         // ---------- drawing ----------
 
-        // Hidden values, including the unused half of a one-way rate, cannot change the bar.
-        internal static string StatsKey(bool cpu, bool ram, bool disk, bool net, string mode, bool arrows)
+        // Cache only the last displayed rate per direction. Two samples may
+        // differ in bytes while rounding to the same visible KB/s or MB/s.
+        struct RateLabel
+        {
+            long bytes;
+            string text;
+            internal string Format(long value)
+            {
+                if (text == null || value != bytes)
+                {
+                    text = SystemInfo.Speed(value);
+                    bytes = value;
+                }
+                return text;
+            }
+        }
+
+        struct BarState
+        {
+            internal long Minute;
+            internal string App, ThemeName, Order, Spacing, Down, Up;
+            internal int Hover, Menu, Accent, Shade, Battery, Unread, Sound, Bluetooth;
+            internal int Cpu, Ram, Disk, Countdown, Shutdown;
+            internal bool Light, DarkText, Powered, Arrows;
+            internal NetKind Connection;
+
+            internal bool Matches(ref BarState b)
+            {
+                return Minute == b.Minute && App == b.App && Hover == b.Hover && Menu == b.Menu &&
+                    Cpu == b.Cpu && Ram == b.Ram && Disk == b.Disk && Down == b.Down && Up == b.Up &&
+                    Arrows == b.Arrows && Connection == b.Connection && Countdown == b.Countdown &&
+                    Shutdown == b.Shutdown && Battery == b.Battery && Powered == b.Powered &&
+                    Unread == b.Unread && Sound == b.Sound && Bluetooth == b.Bluetooth &&
+                    ThemeName == b.ThemeName && Accent == b.Accent && Light == b.Light &&
+                    DarkText == b.DarkText && Shade == b.Shade && Order == b.Order && Spacing == b.Spacing;
+            }
+        }
+
+        // Compare visible values without boxing numbers or formatting the clock
+        // on every poll. The renderer still owns the localized strings.
+        bool BarChanged(DateTime now)
         {
             var view = DesktopMeter.Current;
-            return string.Join("|", cpu ? SystemInfo.Cpu.ToString() : "", ram ? SystemInfo.Ram.ToString() : "",
-                disk ? view.Used.ToString() : "", net && mode != "up" ? SystemInfo.Speed(view.Speed.Rx) : "",
-                net && mode != "down" ? SystemInfo.Speed(view.Speed.Tx) : "", net && arrows ? "arrows" : "");
+            bool net = SetCfg.GetBool("stats-net", false);
+            string mode = net ? SetCfg.Get("stats-net-mode") : null;
+            DateTime shutdown = VineWidget.Config.ShutdownAt;
+            var state = new BarState {
+                Minute = now.Ticks / TimeSpan.TicksPerMinute, App = appName,
+                Hover = hoverTitle, Menu = openMenu, ThemeName = Theme.Current,
+                Accent = Appearance.Custom.ToArgb(), Light = Theme.Light,
+                DarkText = DarkBarText, Shade = BarOpacity, Order = SetCfg.Get("bar-order"),
+                Spacing = SetCfg.Get("bar-spacing"), Connection = view.Connection,
+                Battery = SystemInfo.HasBattery ? SystemInfo.BatteryPercent : -1,
+                Powered = SystemInfo.HasBattery && (SystemInfo.Charging || SystemInfo.OnAc),
+                Unread = Math.Min(10, Feed.Unread), Bluetooth = BtState,
+                Sound = volumeMuted ? -1 : volumePercent > 40 ? 2 : volumePercent > 0 ? 1 : 0,
+                Cpu = SetCfg.GetBool("stats-cpu", true) ? SystemInfo.Cpu : -1,
+                Ram = SetCfg.GetBool("stats-ram", true) ? SystemInfo.Ram : -1,
+                Disk = SetCfg.GetBool("stats-disk", false) ? view.Used : -1,
+                Down = net && mode != "up" ? download.Format(view.Speed.Rx) : null,
+                Up = net && mode != "down" ? upload.Format(view.Speed.Tx) : null,
+                Arrows = net && SetCfg.GetBool("stats-net-arrows", true),
+                Countdown = VineWidget.SystemActions.TimerRunning ?
+                    (int)Math.Ceiling(VineWidget.SystemActions.TimerRemaining.TotalSeconds) : 0,
+                Shutdown = shutdown > now ? (int)Math.Ceiling((shutdown - now).TotalSeconds) : 0
+            };
+            if (!barDirty && lastState.Matches(ref state)) return false;
+            lastState = state;
+            barDirty = false;
+            return true;
         }
 
-        static string ExtraStatsKey()
-        {
-            return SetCfg.Get("bar-order") + "/" + SetCfg.Get("bar-spacing") + "/" +
-                StatsKey(SetCfg.GetBool("stats-cpu", true), SetCfg.GetBool("stats-ram", true),
-                    SetCfg.GetBool("stats-disk", false), SetCfg.GetBool("stats-net", false),
-                    SetCfg.Get("stats-net-mode"), SetCfg.GetBool("stats-net-arrows", true));
-        }
         int gapLeft,gapRight;
+        float hitScale;
+        string savedOrder;
+        List<string> blockOrder;
+
+        void ReleaseSurface()
+        {
+            if (surface != null) { surface.Dispose(); surface = null; }
+            hits.Clear();
+            iconRects.Clear();
+            widths.Clear();
+            barDirty = true;
+        }
+
         void Redraw()
         {
-            if (!IsHandleCreated || Width <= 0) return;
-            if (surface == null || surface.Width != Width || surface.Height != BarHeight)
+            if (Disposing || IsDisposed || !IsHandleCreated || GameMode.On || Width <= 0) return;
+            int height = BarHeight;
+            if (Height != height)
             {
-                if (surface != null) surface.Dispose();
-                surface = new Surface(Width, BarHeight);
+                Height = height;
+                gapLeft = gapRight = 0;
+                if (Visible) DockClamp.SetBar(BarScreen().Bounds, Bounds.Bottom);
+                ApplyReservation();
+            }
+            if (surface == null || surface.Width != Width || surface.Height != height)
+            {
+                if (surface != null) { surface.Dispose(); surface = null; }
+                widths.Clear();
+                surface = new Surface(Width, height);
             }
 
-            hits.Clear();
             using (Graphics g = surface.Begin())
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -1170,319 +1287,378 @@ namespace VineDock
             return choice=="soft"?38:choice=="strong"?76:1;
         }}
         static Color BarForeground {get{return DarkBarText?Color.FromArgb(25,33,48):Color.White;}}
+        // Cache the logical span independently of DPI. Most frames need only
+        // one pass. A new label or status chip may require a second pass before
+        // the surface and the matching hit regions can be published.
+        float contentSpan;
+        int drawnBlocks;
+
         void DrawBar(Graphics g)
         {
-            // One scale transform for the whole strip: @bar-scale plus the monitor DPI grow the bar, its text and
-            // every icon together, so nothing drifts out of line.
-            float s = BarScale;
+            int requestedGap;
+            if (!int.TryParse(SetCfg.Get("bar-spacing"),out requestedGap)) requestedGap=6;
+            requestedGap=Math.Max(0,Math.Min(40,requestedGap));
+            float requestedScale = BarScale;
+            for (int pass=0; pass<2; pass++)
+            {
+                int gap = requestedGap;
+                float s = BarLayout.Fit(Width,requestedScale,contentSpan,drawnBlocks,ref gap);
+                if (pass != 0) g.Clear(Color.Transparent);
+                hits.Clear();
+                iconRects.Clear();
+                hitScale = s;
+                DrawContent(g,s,gap);
+                if (pass != 0) break;
+                int nextGap = requestedGap;
+                float next = BarLayout.Fit(Width,requestedScale,contentSpan,drawnBlocks,ref nextGap);
+                if (Math.Abs(next-s)<.0001f && nextGap==gap) break;
+            }
+        }
+
+        void DrawContent(Graphics g,float s,int gapPx)
+        {
             float W = Width / s;
             GraphicsState gsc = g.Save();
-            g.ScaleTransform(s, s);
-            iconRects.Clear();
-
-            // Keep the existing white glyphs legible even on a bright or custom theme.
             var barTheme=VineWidget.Themes.Get(VineWidgetTheme.ToWidget(Theme.Current));
             Color highlight=Appearance.Accent(barTheme.Accent);
             Color barInk=BarForeground;
             int alpha=BarOpacity;
-            if(alpha==1)BarInk.ClearRail(g,W);
-            else using(var wash=new SolidBrush(Color.FromArgb(alpha,DarkBarText?Color.White:Color.FromArgb(10,17,28))))g.FillRectangle(wash,0,0,W,30);
-            var white = new SolidBrush(Color.FromArgb(240,barInk));
-            var dim = new SolidBrush(Color.FromArgb(190,barInk));
-            var format = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center };
-
-            // Left: logo + menu titles. The Help menu was emptied on request, so its title is gone too.
-            string[] names = { null, appName, "File", "Edit", "View", "Window" };
-            float x = 10;
-            for (int i = 0; i < names.Length; i++)
+            if(alpha==1)BarInk.ClearRail(g,Width,Height);
+            else using(var wash=new SolidBrush(Color.FromArgb(alpha,DarkBarText?Color.White:Color.FromArgb(10,17,28))))g.FillRectangle(wash,0,0,Width,Height);
+            float offset=Math.Max(0,(Height-BarBase*s)/2f);
+            g.TranslateTransform(0,offset);
+            g.ScaleTransform(s,s);
+            using (var white = new SolidBrush(Color.FromArgb(240,barInk)))
+            using (var typographic = StringFormat.GenericTypographic)
+            using (var format = new StringFormat(typographic))
+            using (var centered = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
             {
-                string label = i >= 2 ? Zh.T(names[i]) : names[i]; // slots must fit the Chinese label that is actually drawn
-                float w = i == LogoMenu ? 18 : (float)Math.Round(MeasureLogical(g, label, regular) + 18);
-                titleRects[i] = new RectangleF(x, 3, w, 30 - 7);
+                format.LineAlignment = StringAlignment.Center;
 
-                if (i == hoverTitle || i == openMenu)
+                // Left: logo + menu titles. The Help menu was emptied on request, so its title is gone too.
+                string[] names = { null, appName, "File", "Edit", "View", "Window" };
+                float x = 10;
+                for (int i = 0; i < names.Length; i++)
                 {
-                    using (GraphicsPath hp = Layered.RoundedRect(titleRects[i], 6))
-                    using (var hb = new SolidBrush(i==openMenu?Color.FromArgb(70,highlight):Color.FromArgb(38,Color.White)))
-                        g.FillPath(hb, hp);
+                    string label = i >= 2 ? Zh.T(names[i]) : names[i]; // slots must fit the Chinese label that is actually drawn
+                    float w = i == LogoMenu ? 18 : (float)Math.Round(MeasureLogical(g, label, regular) + 18);
+                    titleRects[i] = new RectangleF(x, 3, w, 30 - 7);
+
+                    if (i == hoverTitle || i == openMenu)
+                    {
+                        using (GraphicsPath hp = Layered.RoundedRect(titleRects[i], 6))
+                        using (var hb = new SolidBrush(i==openMenu?Color.FromArgb(70,highlight):Color.FromArgb(38,Color.White)))
+                            g.FillPath(hb, hp);
+                    }
+
+                    if (i == LogoMenu) DrawWindowsLogo(g, x + 2, 8, 14, white);
+                    else Gfx.DrawString(g, label, regular, white,
+                        new RectangleF(x + 9, 0, w, 30 - 1), format);
+                    x += w + 2;
                 }
 
-                if (i == LogoMenu) DrawWindowsLogo(g, x + 2, 8, 14, white);
-                else Gfx.DrawString(g, label, regular, white,
-                    new RectangleF(x + 9, 0, w, 30 - 1), format);
-                x += w + 2;
-            }
+                // Right: laid out from the edge inward, like the macOS menu extras.
+                float right = W - 18;
 
-            // Right: laid out from the edge inward, like the macOS menu extras.
-            float right = W - 18;
+                // The right side is a set of blocks laid out from the edge inward, in the order saved as @bar-order (Settings > Menu bar).
+                var blocks = new Dictionary<string, Action>(BarLayout.BarDefaultOrder.Length);
+                blocks["clock"] = () =>
+                {
+                string clock = DateTime.Now.ToString("M月d日 ddd HH:mm");
+                float clockW = Math.Max(48f, MeasureLogical(g, clock, regular));
+                right -= clockW;
+                using (var cf = new StringFormat(typographic))
+                {
+                    cf.Alignment = StringAlignment.Far;
+                    cf.LineAlignment = StringAlignment.Center;
+                    cf.FormatFlags = StringFormatFlags.NoWrap;
+                    Gfx.DrawString(g, clock, regular, white, new RectangleF(right, 0, clockW, 30 - 1), cf);
+                }
+                AddHit("clock", right - 6, clockW + 12, () =>
+                {
+                    // Windows may already have closed the flyout on mouse-down; don't reopen it in that case.
+                    if (clockWasOpen || (DateTime.UtcNow - clockClosedAt).TotalMilliseconds < 400) { clockWasOpen = false; return; }
+                    WinUtil.Combo(WinUtil.VK_LWIN, (byte)'N');
+                });
+                right -= 12;
+                };
+                blocks["profile"] = () =>
+                {
+                // Profile avatar.
+                right -= 18;
+                var avatar = new RectangleF(right, 6, 18, 18);
 
-            var centered = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-            // The right side is a set of blocks laid out from the edge inward, in the order saved as @bar-order (Settings > Menu bar).
-            var blocks = new Dictionary<string, Action>();
-            blocks["clock"] = () =>
-            {
-            string clock = DateTime.Now.ToString("M月d日 ddd HH:mm");
-            float clockW = Math.Max(48f, MeasureLogical(g, clock, regular));
-            right -= clockW;
-            using (var cf = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
-                Gfx.DrawString(g, clock, regular, white, new RectangleF(right, 0, clockW, 30 - 1), cf);
-            AddHit("clock", right - 6, clockW + 12, () =>
-            {
-                // Windows may already have closed the flyout on mouse-down; don't reopen it in that case.
-                if (clockWasOpen || (DateTime.UtcNow - clockClosedAt).TotalMilliseconds < 400) { clockWasOpen = false; return; }
-                WinUtil.Combo(WinUtil.VK_LWIN, (byte)'N');
-            });
-            right -= 12;
-            };
-            blocks["profile"] = () =>
-            {
-            // Profile avatar.
-            right -= 18;
-            var avatar = new RectangleF(right, 6, 18, 18);
-
-            AccountPic.Start(() => { try { BeginInvoke((MethodInvoker)Redraw); } catch { } });
-            Bitmap pic = AccountPic.Get(Math.Max(18, (int)Math.Round(18 * g.DpiX / 96f)));
-            if (pic != null)
-            {
-                var prevInterp = g.InterpolationMode;
-                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                g.DrawImage(pic, avatar);
-                g.InterpolationMode = prevInterp;
-            }
-            else
-            {
-                using (var ab = new SolidBrush(Color.FromArgb(70, 255, 255, 255)))
-                    g.FillEllipse(ab, avatar);
-                ;
-                Gfx.DrawString(g, Environment.MachineName.Substring(0, 1).ToUpperInvariant(), small, white, new RectangleF(avatar.X, avatar.Y, avatar.Width, avatar.Height + 1), centered);
-            }
-            AddHit("profile", right - 5, 28, () => TogglePanel("profile"));
-            right -= 12;
-            };
-            blocks["bell"] = () =>
-            {
-            // Notification bell with an unread badge.
-            right -= 15;
-            DrawBell(g, right, 8, white);
-            if (Feed.Unread > 0)
-            {
-                string count = Feed.Unread > 9 ? "9+" : Feed.Unread.ToString();
-                var badge = new RectangleF(right + 8, 3, 10, 10);
-                using (var red = new SolidBrush(Palette.Danger))
-                    g.FillEllipse(red, badge);
-                Gfx.DrawString(g, count, badgeFont, Brushes.White, new RectangleF(badge.X - 2, badge.Y, badge.Width + 4, badge.Height + 1), centered);
-            }
-            AddHit("bell", right - 6, 27, () => { ClosePanel(); if (BellClicked != null) BellClicked(); });
-            right -= 12;
-            };
-            blocks["screenshot"] = () =>
-            {
-            if (ScreenCapture.BarShot)
-            {
+                if (!profile.Draw(g, avatar, Math.Max(18, (int)Math.Round(avatar.Width * s))))
+                {
+                    using (var ab = new SolidBrush(Color.FromArgb(70, 255, 255, 255)))
+                        g.FillEllipse(ab, avatar);
+                    Gfx.DrawString(g, Environment.MachineName.Substring(0, 1).ToUpperInvariant(), small, white, new RectangleF(avatar.X, avatar.Y, avatar.Width, avatar.Height + 1), centered);
+                }
+                AddHit("profile", right - 5, 28, () => TogglePanel("profile"));
+                right -= 12;
+                };
+                blocks["bell"] = () =>
+                {
+                // Notification bell with an unread badge.
+                right -= 15;
+                DrawBell(g, right, 8, white);
+                if (Feed.Unread > 0)
+                {
+                    string count = Feed.Unread > 9 ? "9+" : Feed.Unread.ToString();
+                    var badge = new RectangleF(right + 8, 3, 10, 10);
+                    using (var red = new SolidBrush(Palette.Danger))
+                        g.FillEllipse(red, badge);
+                    Gfx.DrawString(g, count, badgeFont, Brushes.White, new RectangleF(badge.X - 2, badge.Y, badge.Width + 4, badge.Height + 1), centered);
+                }
+                AddHit("bell", right - 6, 27, () => { ClosePanel(); if (BellClicked != null) BellClicked(); });
+                right -= 12;
+                };
+                blocks["screenshot"] = () =>
+                {
+                if (ScreenCapture.BarShot)
+                {
+                    right -= 16;
+                    using (var pen = new Pen(Color.FromArgb(240,BarForeground), 1.5f))
+                    {
+                        g.DrawRectangle(pen, right, 11, 16, 11);
+                        g.DrawRectangle(pen, right + 5, 8, 6, 3);
+                        g.DrawEllipse(pen, right + 5, 13, 6, 6);
+                    }
+                    AddHit("screenshot", right - 6, 28, () => { ClosePanel(); ScreenCapture.Screenshot(); });
+                    right -= 12;
+                }
+                };
+                blocks["record"] = () =>
+                {
+                bool recOn = ScreenCapture.Recording;
+                if (ScreenCapture.BarRec)
+                {
+                    right -= 16;
+                    using (var pen = new Pen(Color.FromArgb(240,BarForeground), 1.5f))
+                    using (var red = new SolidBrush(Palette.Danger))
+                    {
+                        g.DrawEllipse(pen, right, 7, 14, 14);
+                        if (recOn) g.FillRectangle(red, right + 4, 11, 6, 6); else g.FillEllipse(red, right + 3.5f, 10.5f, 7, 7);
+                    }
+                    AddHit("screenrecord", right - 6, 26, () => { ClosePanel(); ScreenCapture.ToggleRecord(); });
+                    right -= 12;
+                }
+                };
+                blocks["control"] = () =>
+                {
+                // Control Center.
                 right -= 16;
-                using (var pen = new Pen(Color.FromArgb(240,BarForeground), 1.5f))
-                {
-                    g.DrawRectangle(pen, right, 11, 16, 11);
-                    g.DrawRectangle(pen, right + 5, 8, 6, 3);
-                    g.DrawEllipse(pen, right + 5, 13, 6, 6);
-                }
-                AddHit("screenshot", right - 6, 28, () => { ClosePanel(); ScreenCapture.Screenshot(); });
+                DrawControlCenter(g, right, 8);
+                AddHit("control", right - 6, 28, () => TogglePanel("control"));
                 right -= 12;
-            }
-            };
-            blocks["record"] = () =>
-            {
-            bool recOn = ScreenCapture.Recording;
-            if (ScreenCapture.BarRec)
-            {
+                };
+                blocks["search"] = () =>
+                {
+                // Search (opens Spotlight).
+                right -= 14;
+                DrawMagnifier(g, right, 8);
+                AddHit("search", right - 6, 26, () => { ClosePanel(); if (SearchClicked != null) SearchClicked(); });
+                right -= 12;
+                };
+                blocks["battery"] = () =>
+                {
+                if (SystemInfo.HasBattery)
+                {
+                    string pct = SystemInfo.BatteryPercent + "%";
+                    float pctW = MeasureLogical(g, "100%", regular);
+                    right -= pctW;
+                    Gfx.DrawString(g, pct, regular, white, new RectangleF(right, 0, pctW + 1, 30 - 1), format);
+                    right -= 30;
+                    DrawBattery(g, right, 9);
+                    AddHit("battery", right - 6, 30 + pctW + 12, () => TogglePanel("battery"));
+                    right -= 12;
+                }
+                };
+                blocks["wifi"] = () =>
+                {
                 right -= 16;
-                using (var pen = new Pen(Color.FromArgb(240,BarForeground), 1.5f))
-                using (var red = new SolidBrush(Palette.Danger))
-                {
-                    g.DrawEllipse(pen, right, 7, 14, 14);
-                    if (recOn) g.FillRectangle(red, right + 4, 11, 6, 6); else g.FillEllipse(red, right + 3.5f, 10.5f, 7, 7);
-                }
-                AddHit("screenrecord", right - 6, 26, () => { ClosePanel(); ScreenCapture.ToggleRecord(); });
+                DrawNetwork(g, right, 7);
+                AddHit("wifi", right - 6, 28, () => TogglePanel("wifi"));
                 right -= 12;
-            }
-            };
-            blocks["control"] = () =>
-            {
-            // Control Center.
-            right -= 16;
-            DrawControlCenter(g, right, 8);
-            AddHit("control", right - 6, 28, () => TogglePanel("control"));
-            right -= 12;
-            };
-            blocks["search"] = () =>
-            {
-            // Search (opens Spotlight).
-            right -= 14;
-            DrawMagnifier(g, right, 8);
-            AddHit("search", right - 6, 26, () => { ClosePanel(); if (SearchClicked != null) SearchClicked(); });
-            right -= 12;
-            };
-            blocks["battery"] = () =>
-            {
-            if (SystemInfo.HasBattery)
-            {
-                string pct = SystemInfo.BatteryPercent + "%";
-                float pctW = MeasureLogical(g, "100%", regular);
-                right -= pctW;
-                Gfx.DrawString(g, pct, regular, white, new RectangleF(right, 0, pctW + 1, 30 - 1), format);
-                right -= 30;
-                DrawBattery(g, right, 9);
-                AddHit("battery", right - 6, 30 + pctW + 12, () => TogglePanel("battery"));
+                };
+                blocks["sound"] = () =>
+                {
+                right -= 16;
+                DrawVolume(g, right, 8);
+                AddHit("sound", right - 6, 28, () => TogglePanel("sound"));
                 right -= 12;
-            }
-            };
-            blocks["wifi"] = () =>
-            {
-            right -= 16;
-            DrawNetwork(g, right, 7, dim);
-            AddHit("wifi", right - 6, 28, () => TogglePanel("wifi"));
-            right -= 12;
-            };
-            blocks["sound"] = () =>
-            {
-            right -= 16;
-            DrawVolume(g, right, 8);
-            AddHit("sound", right - 6, 28, () => TogglePanel("sound"));
-            right -= 12;
-            };
-            blocks["apps"] = () =>
-            {
-            right -= 12;
-            DrawAppsGrid(g, right, 8);
-            AddHit("apps", right - 10, 32, () => { Program.Log("APPS icon"); TogglePanel("apps"); });
-            right -= 18;
-            };
-            blocks["bluetooth"] = () =>
-            {
-            right -= 12;
-            DrawBluetooth(g, right, 8);
-            AddHit("bluetooth", right - 6, 24, () => TogglePanel("bluetooth"));
-            right -= 18;
-            };
-            blocks["display"] = () =>
-            {
-            right -= 16;
-            DrawDisplayIcon(g, right, 8);
-            AddHit("display", right - 6, 26, () => TogglePanel("display"));
-            right -= 12;
-            };
-            blocks["stats"] = () =>
-            {
-            bool showCpu = SetCfg.GetBool("stats-cpu", true), showRam = SetCfg.GetBool("stats-ram", true);
-            var parts = new List<string>(); var pcts = new List<int>();
-            string speedSlot=null;
-            if (showCpu) { parts.Add("处理器：" + SystemInfo.Cpu + "%"); pcts.Add(SystemInfo.Cpu); }
-            if (showRam) { parts.Add("内存：" + SystemInfo.Ram + "%"); pcts.Add(SystemInfo.Ram); }
-            if (SetCfg.GetBool("stats-disk", false)) { parts.Add("磁盘：" + SystemInfo.DiskPct + "%"); pcts.Add(0); }
-            if (SetCfg.GetBool("stats-net", false))
-            {
-                string nm = SetCfg.Get("stats-net-mode") ?? "both"; bool arrows = SetCfg.GetBool("stats-net-arrows", true);
-                var speed = DesktopMeter.Current.Speed;
-                string dn = (arrows ? "\u2193" : "") + SystemInfo.Speed(speed.Rx), up = (arrows ? "\u2191" : "") + SystemInfo.Speed(speed.Tx);
-                string dnSlot=(arrows?"↓":"")+"888.8MB/s",upSlot=(arrows?"↑":"")+"888.8MB/s";
-                speedSlot=nm=="down"?dnSlot:nm=="up"?upSlot:dnSlot+" "+upSlot;
-                parts.Add(nm == "down" ? dn : nm == "up" ? up : dn + " " + up);
-                if (pcts.Count < parts.Count) pcts.Add(0);
-            }
-            if (parts.Count > 0)
-            {
-                // Orange above 80%, red above 90% (CPU and RAM), like MyDockFinder's monitoring hints.
-                float total = 0; var ws = new float[parts.Count];
-                var pf = new Font[parts.Count];
-                for(int pi=0;pi<parts.Count;pi++){
-                    string part=parts[pi];
-                    pf[pi]=Typography.FontFor(regular,part);
-                    int sep=part.IndexOf('：');
-                    string slot=sep>=0?part.Substring(0,sep+1)+"100%":speedSlot??part;
-                    ws[pi]=Math.Max(MeasureLogical(g,slot,pf[pi]),MeasureLogical(g,part,pf[pi]));
-                    total+=ws[pi]+(pi>0?14:0);
-                }
-                right -= total;
-                float sx = right;
-                for (int pi = 0; pi < parts.Count; pi++)
+                };
+                blocks["apps"] = () =>
                 {
-                    if (pi > 0) sx += 14;
-                    int pc = pi < pcts.Count ? pcts[pi] : 0;
-                    Brush pb = white;
-                    if (pc > 80) pb = new SolidBrush(pc > 90 ? Palette.Danger : Palette.Warning);
-                    Gfx.DrawString(g, parts[pi], pf[pi], pb, new RectangleF(sx, 0, ws[pi] + 1, 30 - 1), format);
-                    if (pb != white) pb.Dispose();
-                    sx += ws[pi];
-                }
-                AddHit("stats", right - 6, total + 12, () => Process.Start("taskmgr.exe"));
-            }
-            right -= 12;
-            };
-            // A running countdown or a scheduled shutdown stays pinned beside the clock until it ends or is
-            // cancelled. It is a solid tinted chip rather than a faint outline so it reads at a glance, it
-            // turns orange in the last minute, and the × on its right cancels it.
-            Action<string, bool, Action> statusChip = delegate(string text, bool urgent, Action cancel)
-            {
-                float tw = Math.Max(40f, MeasureTabLogical(g, text, regular));
-                float boxW = tw + 36f;
-                right -= boxW;
-                var box = new RectangleF(right, 3, boxW, 24);
-                using (GraphicsPath bp = Layered.RoundedRect(box, 12))
-                {
-                    using (var bb = new SolidBrush(urgent ? Color.FromArgb(126, Palette.Warning) : Color.FromArgb(96, 118, 205, 255)))
-                        g.FillPath(bb, bp);
-                    using (var br = new Pen(Color.FromArgb(92, 255, 255, 255), 1f))
-                        g.DrawPath(br, bp);
-                }
-                Gfx.DrawString(g, text, regular, white, new RectangleF(box.X + 13, 0, tw + 1, 30 - 1), format);
-                float cx = box.Right - 15f;
-                using (var xp = new Pen(Color.FromArgb(240,BarForeground), 1.5f))
-                {
-                    g.DrawLine(xp, cx - 3.6f, 10.6f, cx + 3.6f, 17.4f);
-                    g.DrawLine(xp, cx - 3.6f, 17.4f, cx + 3.6f, 10.6f);
-                }
-                AddHit("chip-cancel", box.Right - 28f, 28f, cancel);
                 right -= 12;
-            };
-            blocks["timer"] = () =>
-            {
-                if (!VineWidget.SystemActions.TimerRunning) return;
-                statusChip("倒计时 " + VineWidget.SystemActions.TimerText,
-                    VineWidget.SystemActions.TimerRemaining.TotalSeconds <= 60,
-                    delegate { VineWidget.SystemActions.StopTimer(); lastKey = null; Redraw(); });
-            };
-            blocks["shutdown"] = () =>
-            {
-                if (!VineWidget.SystemActions.ShutdownRunning) return;
-                string left2 = VineWidget.SystemActions.ShutdownFieldText;
-                statusChip("定时关机 " + left2,
-                    left2.StartsWith("00:00") || left2.StartsWith("00:01"),
-                    delegate { VineWidget.SystemActions.CancelShutdown(null); lastKey = null; Redraw(); });
-            };
-            int gapPx = 6; string rawGap = SetCfg.Get("bar-spacing"); if (!string.IsNullOrEmpty(rawGap)) int.TryParse(rawGap, out gapPx); gapPx = Math.Max(0, Math.Min(40, gapPx));
-            foreach (string bid in BarLayout.Order()) { Action blk; if (blocks.TryGetValue(bid, out blk)) { float before = right; blk(); if (right < before) right -= gapPx; } } // extra space only after items that were drawn
-
-            gapLeft=(int)Math.Ceiling((x+6)*s);
-            gapRight=IslandLayout.StableEdge(gapRight,(int)Math.Floor((right-6)*s),(int)Math.Ceiling(12*s));
-            white.Dispose();
-            dim.Dispose();
-            centered.Dispose();
-            format.Dispose();
+                DrawAppsGrid(g, right, 8);
+                AddHit("apps", right - 10, 32, () => { Program.Log("APPS icon"); TogglePanel("apps"); });
+                right -= 18;
+                };
+                blocks["bluetooth"] = () =>
+                {
+                right -= 12;
+                DrawBluetooth(g, right, 8);
+                AddHit("bluetooth", right - 6, 24, () => TogglePanel("bluetooth"));
+                right -= 18;
+                };
+                blocks["display"] = () =>
+                {
+                right -= 16;
+                DrawDisplayIcon(g, right, 8);
+                AddHit("display", right - 6, 26, () => TogglePanel("display"));
+                right -= 12;
+                };
+                blocks["stats"] = () =>
+                {
+                bool showCpu = SetCfg.GetBool("stats-cpu", true), showRam = SetCfg.GetBool("stats-ram", true);
+                var parts = new List<string>(); var pcts = new List<int>();
+                string speedSlot=null;
+                if (showCpu) { parts.Add("处理器：" + SystemInfo.Cpu + "%"); pcts.Add(SystemInfo.Cpu); }
+                if (showRam) { parts.Add("内存：" + SystemInfo.Ram + "%"); pcts.Add(SystemInfo.Ram); }
+                if (SetCfg.GetBool("stats-disk", false)) { parts.Add("磁盘：" + SystemInfo.DiskPct + "%"); pcts.Add(0); }
+                if (SetCfg.GetBool("stats-net", false))
+                {
+                    string nm = SetCfg.Get("stats-net-mode") ?? "both"; bool arrows = SetCfg.GetBool("stats-net-arrows", true);
+                    var speed = DesktopMeter.Current.Speed;
+                    string dn = (arrows ? "\u2193" : "") + download.Format(speed.Rx), up = (arrows ? "\u2191" : "") + upload.Format(speed.Tx);
+                    string dnSlot=(arrows?"↓":"")+"888.8MB/s",upSlot=(arrows?"↑":"")+"888.8MB/s";
+                    speedSlot=nm=="down"?dnSlot:nm=="up"?upSlot:dnSlot+" "+upSlot;
+                    parts.Add(nm == "down" ? dn : nm == "up" ? up : dn + " " + up);
+                    if (pcts.Count < parts.Count) pcts.Add(0);
+                }
+                if (parts.Count > 0)
+                {
+                    // Orange above 80%, red above 90% (CPU and RAM), like MyDockFinder's monitoring hints.
+                    float total = 0; var ws = new float[parts.Count];
+                    var pf = new Font[parts.Count];
+                    for(int pi=0;pi<parts.Count;pi++){
+                        string part=parts[pi];
+                        pf[pi]=Typography.FontFor(regular,part);
+                        int sep=part.IndexOf('：');
+                        string slot=sep>=0?part.Substring(0,sep+1)+"100%":speedSlot??part;
+                        ws[pi]=Math.Max(MeasureLogical(g,slot,pf[pi]),MeasureLogical(g,part,pf[pi]));
+                        total+=ws[pi]+(pi>0?14:0);
+                    }
+                    // A tall, narrow bar has room for a second line of metrics.
+                    // Break at the most balanced column without dropping a reading.
+                    int split = 0;
+                    if (parts.Count >= 3 && Width <= Height * 24)
+                    {
+                        float row=0, best=total;
+                        for (int j=1; j<parts.Count; j++)
+                        {
+                            row+=ws[j-1]+(j>1?14:0);
+                            float span=Math.Max(row,total-row-14);
+                            if (span < best) { best=span; split=j; }
+                        }
+                        total=best;
+                    }
+                    right -= total;
+                    float sx = right;
+                    for (int pi = 0; pi < parts.Count; pi++)
+                    {
+                        if (pi == split) sx = right;
+                        else if (pi > 0) sx += 14;
+                        float y = split == 0 ? 0 : (pi < split ? -9 : 9);
+                        int pc = pi < pcts.Count ? pcts[pi] : 0;
+                        Brush pb = white;
+                        if (pc > 80) pb = new SolidBrush(pc > 90 ? Palette.Danger : Palette.Warning);
+                        Gfx.DrawString(g, parts[pi], pf[pi], pb, new RectangleF(sx, y, ws[pi] + 1, 30 - 1), format);
+                        if (pb != white) pb.Dispose();
+                        sx += ws[pi];
+                    }
+                    AddHit("stats", right - 6, total + 12, () => Process.Start("taskmgr.exe"));
+                }
+                right -= 12;
+                };
+                // A running countdown or a scheduled shutdown stays pinned beside the clock until it ends or is
+                // cancelled. It is a solid tinted chip rather than a faint outline so it reads at a glance, it
+                // turns orange in the last minute, and the × on its right cancels it.
+                Action<string, bool, Action> statusChip = delegate(string text, bool urgent, Action cancel)
+                {
+                    float tw = Math.Max(40f, MeasureTabLogical(g, text, regular));
+                    float boxW = tw + 36f;
+                    right -= boxW;
+                    var box = new RectangleF(right, 3, boxW, 24);
+                    using (GraphicsPath bp = Layered.RoundedRect(box, 12))
+                    {
+                        using (var bb = new SolidBrush(urgent ? Color.FromArgb(126, Palette.Warning) : Color.FromArgb(96, 118, 205, 255)))
+                            g.FillPath(bb, bp);
+                        using (var br = new Pen(Color.FromArgb(92, 255, 255, 255), 1f))
+                            g.DrawPath(br, bp);
+                    }
+                    Gfx.DrawString(g, text, regular, white, new RectangleF(box.X + 13, 0, tw + 1, 30 - 1), format);
+                    float cx = box.Right - 15f;
+                    using (var xp = new Pen(Color.FromArgb(240,BarForeground), 1.5f))
+                    {
+                        g.DrawLine(xp, cx - 3.6f, 10.6f, cx + 3.6f, 17.4f);
+                        g.DrawLine(xp, cx - 3.6f, 17.4f, cx + 3.6f, 10.6f);
+                    }
+                    AddHit("chip-cancel", box.Right - 28f, 28f, cancel);
+                    right -= 12;
+                };
+                blocks["timer"] = () =>
+                {
+                    if (!VineWidget.SystemActions.TimerRunning) return;
+                    statusChip("倒计时 " + VineWidget.SystemActions.TimerText,
+                        VineWidget.SystemActions.TimerRemaining.TotalSeconds <= 60,
+                        delegate { VineWidget.SystemActions.StopTimer(); barDirty = true; Redraw(); });
+                };
+                blocks["shutdown"] = () =>
+                {
+                    if (!VineWidget.SystemActions.ShutdownRunning) return;
+                    string left2 = VineWidget.SystemActions.ShutdownFieldText;
+                    statusChip("定时关机 " + left2,
+                        left2.StartsWith("00:00") || left2.StartsWith("00:01"),
+                        delegate { VineWidget.SystemActions.CancelShutdown(null); barDirty = true; Redraw(); });
+                };
+                string order = SetCfg.Get("bar-order");
+                if (blockOrder == null || savedOrder != order)
+                {
+                    savedOrder = order;
+                    blockOrder = BarLayout.Parse(order);
+                }
+                drawnBlocks = 0;
+                foreach (string bid in blockOrder)
+                {
+                    Action block;
+                    if (!blocks.TryGetValue(bid,out block)) continue;
+                    float before = right;
+                    block();
+                    if (right < before) { drawnBlocks++; right -= gapPx; }
+                }
+                contentSpan = (float)Math.Ceiling(x + W - right - drawnBlocks*gapPx + 16);
+                gapLeft=(int)Math.Ceiling((x+6)*s);
+                gapRight=IslandLayout.StableEdge(gapRight,(int)Math.Floor((right-6)*s),(int)Math.Ceiling(12*s));
+            }
 
             g.Restore(gsc);
-            // Everything above is laid out in base pixels; map the hit boxes and title rects to window pixels once.
-            foreach (string k in iconRects.Keys.ToList()) { RectangleF r = iconRects[k]; iconRects[k] = new RectangleF(r.X * s, r.Y * s, r.Width * s, r.Height * s); }
-            for (int i = 0; i < hits.Count; i++) { RectangleF r = hits[i].Rect; hits[i].Rect = new RectangleF(r.X * s, r.Y * s, r.Width * s, r.Height * s); }
-            for (int i = 0; i < titleRects.Length; i++) { RectangleF r = titleRects[i]; titleRects[i] = new RectangleF(r.X * s, r.Y * s, r.Width * s, r.Height * s); }
+            for (int i = 0; i < titleRects.Length; i++) { RectangleF r = titleRects[i]; titleRects[i] = new RectangleF(r.X * s, offset + r.Y * s, r.Width * s, r.Height * s); }
         }
+
+        // One drawing surface has a fixed DPI. Keep a bounded set of recent
+        // measurements and require the same font instance after a font change.
+        struct TextWidth { internal Font Font; internal float Width; }
+        readonly Dictionary<string,TextWidth> widths = new Dictionary<string,TextWidth>();
 
         // Widths must be measured without the bar's scale transform, otherwise GDI+ reports them 1.5x too wide
         // and the right-hand blocks walk off the screen.
         float MeasureLogical(Graphics g, string text, Font f)
         {
+            TextWidth cached;
+            if (widths.TryGetValue(text, out cached) && cached.Font == f) return cached.Width;
             GraphicsState st = g.Save();
             g.ResetTransform();
-            try { return g.MeasureString(text, f, 1000, StringFormat.GenericTypographic).Width; }
+            try
+            {
+                float width;
+                using (var format = StringFormat.GenericTypographic)
+                    width = g.MeasureString(text, f, 1000, format).Width;
+                if (widths.Count >= 64) widths.Clear();
+                widths[text] = new TextWidth { Font = f, Width = width };
+                return width;
+            }
             finally { g.Restore(st); }
         }
 
@@ -1496,7 +1672,10 @@ namespace VineDock
 
         void AddHit(string id, float x, float w, Action click)
         {
-            var rect = new RectangleF(x, 0, w, BarBase); // scoped to the scale transform, converted at the end of DrawBar
+            // Blocks are painted from right to left. Neighbouring padding may
+            // meet at narrow spacing, but one pixel must never have two actions.
+            float limit = hits.Count == 0 ? Width : hits[hits.Count-1].Rect.Left;
+            var rect = BarLayout.HitBounds(x,w,hitScale,Height,limit);
             iconRects[id] = rect;
             hits.Add(new Hit { Rect = rect, Click = click });
         }
@@ -1619,7 +1798,7 @@ namespace VineDock
             }
         }
 
-        static void DrawNetwork(Graphics g, float x, float y, Brush brush)
+        static void DrawNetwork(Graphics g, float x, float y)
         {
             Color c = SystemInfo.Net == NetKind.None ? Color.FromArgb(90,BarForeground) : Color.FromArgb(240,BarForeground);
             using (var pen = new Pen(c, 1.6f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
@@ -1727,7 +1906,7 @@ namespace VineDock
             {
                 popup = null;
                 openMenu = -1;
-                lastKey = null;
+                barDirty = true;
             });
             popup.Show();
         }
@@ -1792,7 +1971,7 @@ namespace VineDock
                     m.Add(MenuEntry.Item("Restart...", null, Confirm("Restart this PC now?", () => Process.Start("shutdown", "/r /t 0"))));
                     m.Add(MenuEntry.Item("Shut Down...", null, Confirm("Shut down this PC now?", () => Process.Start("shutdown", "/s /t 0"))));
                     m.Add(MenuEntry.Sep());
-                    m.Add(MenuEntry.Item("Lock Screen", "Win+L", () => Process.Start("rundll32.exe", "user32.dll,LockWorkStation")));
+                    m.Add(MenuEntry.Item("Lock Screen", "Win+L", VineWidget.SystemActions.LockScreen));
                     m.Add(MenuEntry.Item("Log Out...", null, Confirm("Sign out of Windows now?", () => Process.Start("shutdown", "/l"))));
                     break;
 
@@ -1907,6 +2086,21 @@ namespace VineDock
     // Order of the right-hand menu bar items (Settings > Menu bar): @bar-order in dock.txt.
     static class BarLayout
     {
+        internal static RectangleF HitBounds(float x,float width,float scale,int height,float rightLimit)
+        {
+            float left = Math.Max(0,(float)Math.Round(x*scale));
+            float right = Math.Min(rightLimit,(float)Math.Round((x+width)*scale));
+            return new RectangleF(left,0,Math.Max(0,right-left),height);
+        }
+
+        internal static float Fit(int width,float scale,float span,int blocks,ref int gap)
+        {
+            if (span<=0 || blocks==0 || width<=0) return scale;
+            int available = (int)Math.Floor((width/scale-span)/blocks);
+            gap = Math.Min(gap,Math.Max(3,available));
+            return Math.Min(scale,width/(span+blocks*gap));
+        }
+
         // A running countdown / scheduled shutdown sits right next to the clock: the most visible spot on the
         // bar, instead of being buried at the inner end beside the CPU readout.
         internal static readonly string[] BarDefaultOrder = { "clock", "timer", "shutdown", "profile", "bell", "screenshot", "record", "control", "search", "battery", "apps", "wifi", "sound", "bluetooth", "display", "stats" };
@@ -1914,8 +2108,12 @@ namespace VineDock
         // Saved order (@bar-order), with anything missing appended in the default order and unknown ids dropped.
         internal static List<string> Order()
         {
-            var res = new List<string>();
-            string v = SetCfg.Get("bar-order");
+            return Parse(SetCfg.Get("bar-order"));
+        }
+
+        internal static List<string> Parse(string v)
+        {
+            var res = new List<string>(BarDefaultOrder.Length);
             if (!string.IsNullOrWhiteSpace(v))
                 foreach (string id in v.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
                 { string t = id.Trim(); if (Array.IndexOf(BarDefaultOrder, t) >= 0 && !res.Contains(t)) res.Add(t); }

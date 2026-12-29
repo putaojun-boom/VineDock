@@ -121,26 +121,9 @@ namespace VineDock
 			return Math.Max(250, Math.Min(310, contentWidth * 24 / 100));
 		}
 
-		private static int DualRightColumns(int rightWidth)
+		private static int GridColumns(int width)
 		{
-			// Default auto layout only: 8 columns on the canonical 1480px frame (1100px right pane).
-			// Narrow screens cap columns instead of shrinking the fixed 96px icons.
-			int fit = Math.Max(3, rightWidth / 104);
-			int auto = Math.Max(3, Math.Min(8, rightWidth / 135));
-			return Math.Max(1, Math.Min(auto, fit));
-		}
-
-		private static int SingleColumns(int contentWidth)
-		{
-			int fit = Math.Max(3, contentWidth / 104);
-			int auto = Math.Max(3, Math.Min(8, contentWidth / 135));
-			return Math.Max(1, Math.Min(auto, fit));
-		}
-
-		private static int DualIconSize(int leftWidth, int leftCols, int rightWidth, int rightCols)
-		{
-			// Icons stay one size in single/dual panes and for every row/column setting.
-			return TileIcon;
+			return Math.Max(3, Math.Min(8, width / 135));
 		}
 
 		private static int LeftCellHeight(int contentHeight)
@@ -149,7 +132,7 @@ namespace VineDock
 			return Math.Max(140, Math.Min(TileH, (contentHeight - PaneHeaderH) / 5));
 		}
 
-		private static void LayoutGridTiles(List<Tile> list, Rectangle area, int cols, int cellHeight, int iconSize, int top)
+		private static void LayoutGridTiles(List<Tile> list, Rectangle area, int cols, int cellHeight, int top)
 		{
 			int cellW = area.Width / cols;
 			int startX = area.Left + (area.Width - cols * cellW) / 2;
@@ -157,7 +140,7 @@ namespace VineDock
 			{
 				Tile tile = list[k];
 				tile.Rect = new Rectangle(startX + k % cols * cellW, top + k / cols * cellHeight, cellW, cellHeight);
-				tile.IconRect = new Rectangle(tile.Rect.Left + (cellW - iconSize) / 2, tile.Rect.Top + 6, iconSize, iconSize);
+				tile.IconRect = new Rectangle(tile.Rect.Left + (cellW - TileIcon) / 2, tile.Rect.Top + 6, TileIcon, TileIcon);
 			}
 		}
 
@@ -180,12 +163,12 @@ namespace VineDock
 				Rectangle leftArea = new Rectangle(contentArea.Left, contentArea.Top, leftWidth, contentArea.Height);
 				Rectangle rightArea = new Rectangle(contentArea.Left + leftWidth + gap, contentArea.Top, Math.Max(80, contentArea.Width - leftWidth - gap), contentArea.Height);
 				int leftCols = 2;
-				columns = DualRightColumns(rightArea.Width);
-				int iconSize = DualIconSize(leftArea.Width, leftCols, rightArea.Width, columns);
+				columns = GridColumns(rightArea.Width);
+
 				int leftTop = contentArea.Top + PaneHeaderH;
-				LayoutGridTiles(frequentTiles, leftArea, leftCols, LeftCellHeight(contentArea.Height), iconSize, leftTop);
+				LayoutGridTiles(frequentTiles, leftArea, leftCols, LeftCellHeight(contentArea.Height), leftTop);
 				int rightTop = contentArea.Top + PaneHeaderH;
-				LayoutGridTiles(tiles, rightArea, columns, TileH, iconSize, rightTop);
+				LayoutGridTiles(tiles, rightArea, columns, TileH, rightTop);
 				int rightRows = (int)Math.Ceiling((double)tiles.Count / (double)columns);
 				// The fixed recent pane must never add scroll range; only the right app list scrolls.
 				maxScroll = Math.Max(0, rightTop + rightRows * TileH - contentArea.Bottom + 12);
@@ -193,15 +176,8 @@ namespace VineDock
 				scroll.Snap(scrollGoal);
 				return;
 			}
-			columns = SingleColumns(contentArea.Width);
-			int cellW = contentArea.Width / columns;
-			int startX = contentArea.Left + (contentArea.Width - columns * cellW) / 2;
-			for (int j = 0; j < tiles.Count; j++)
-			{
-				Tile tile = tiles[j];
-				tile.Rect = new Rectangle(startX + j % columns * cellW, contentArea.Top + j / columns * TileH, cellW, TileH);
-				tile.IconRect = new Rectangle(tile.Rect.Left + (cellW - TileIcon) / 2, tile.Rect.Top + 6, TileIcon, TileIcon);
-			}
+			columns = GridColumns(contentArea.Width);
+			LayoutGridTiles(tiles, contentArea, columns, TileH, contentArea.Top);
 			int rightRowsSingle = (int)Math.Ceiling((double)tiles.Count / (double)columns);
 			maxScroll = Math.Max(0, rightRowsSingle * TileH - contentArea.Height + 10);
 			scrollGoal = Math.Max(0.0, Math.Min(maxScroll, scrollGoal));

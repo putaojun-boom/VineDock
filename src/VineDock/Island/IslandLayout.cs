@@ -16,7 +16,7 @@ namespace VineDock {
             int hi=Math.Max(1,Math.Min(65535,to));
             SetProp(bar,Key,new IntPtr((hi<<16)|lo));
         }
-        internal static bool Read(out int lo,out int hi){
+        internal static bool Read(Rectangle screen, int height, out int lo,out int hi){
             lo=hi=0;
             IntPtr bar=IntPtr.Zero;
             // A hidden bar (full screen, display change or old instance) can
@@ -26,6 +26,9 @@ namespace VineDock {
                 if(candidate==IntPtr.Zero || candidate==bar) break;
                 bar=candidate;
                 if(!IsWindowVisible(bar)) continue;
+                Win32.RECT bounds;
+                if (!NativeMethods.GetWindowRect(bar, out bounds) || bounds.Left != screen.Left ||
+                    bounds.Top != screen.Top || bounds.Right != screen.Right || bounds.Bottom != screen.Top + height) continue;
                 int packed=unchecked((int)GetProp(bar,Key).ToInt64());
                 if(packed==0) continue;
                 lo=packed&65535;hi=(packed>>16)&65535;

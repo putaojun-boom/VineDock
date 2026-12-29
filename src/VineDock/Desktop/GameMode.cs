@@ -215,7 +215,6 @@ namespace VineDock
             }
             catch { }
             DockScan.SetParked(want);
-            WindowHealth.SetParked(want);
             DockClamp.SetParked(want);
             ScheduleCleanup(want);
             double restoreMs = 0;

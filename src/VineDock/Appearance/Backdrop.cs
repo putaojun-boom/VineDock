@@ -73,11 +73,6 @@ namespace VineDock
     {
         [DllImport("user32.dll")]
         static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
-        [DllImport("user32.dll")]
-        static extern int SetWindowRgn(IntPtr hwnd, IntPtr region, bool redraw);
-        [DllImport("gdi32.dll")]
-        static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int ellipseWidth, int ellipseHeight);
-
         [DllImport("dwmapi.dll")]
         static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 

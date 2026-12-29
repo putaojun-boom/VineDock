@@ -1,8 +1,8 @@
 // Published release only. Regenerate the static HTML with node build/site.cjs.
 module.exports = Object.freeze({
-  version: '1.0.18',
-  date: '2026-12-27',
-  bytes: 12800512,
-  sha256: '678b9d642ca9e893fc0126d3c9c6d47bc5b811d2a8a4de84883c9206ede0e09d',
-  notes: '外接屏接回后可恢复图标位置，窄屏工具收进「更多」。灵动岛可固定播放器，小组件位置支持成组撤销。'
+  version: '1.0.49',
+  date: '2026-12-29',
+  bytes: 6762496,
+  sha256: 'c6c4606a3b7b2771afe8acbca4492beac4b859e487994eb9efeada9669696019',
+  notes: '修复设置图标：程序坞主区的 Windows 设置与启动台统一，固定 VineDock设置 与设置入口保持各自原图标。'
 });

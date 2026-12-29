@@ -36,5 +36,7 @@ if ($Target -eq 'Tests') {
     $flags += '/target:library','/define:VINE_TESTS','/out:scratch\VineTests.dll'
     $sources += 'tests\Regression.cs'
 }
-& $csc @flags @sources | Tee-Object -FilePath "scratch\build-$Target.log"
+$log = "scratch\build-$Target.log"
+[IO.File]::WriteAllText((Join-Path $PSScriptRoot "..\$log"), "")
+& $csc @flags @sources | Tee-Object -FilePath $log
 if ($LASTEXITCODE -ne 0) { throw "$Target failed ($LASTEXITCODE)" }

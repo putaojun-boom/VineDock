@@ -39,14 +39,14 @@ namespace VineDock
             try
             {
                 if (!IsHandleCreated || !Visible) return;
-                ZOrder.Need(this);
-                ZOrder.Settle();
+                ZOrder.KeepOnTop(this);
             }
             catch { }
         }
 
-        // DAOZAI's music card geometry: 419 x 140 expanded, 143 x 30 collapsed.
-        // Left/right collapsed pills swap the two axes (30 x 143) before opening.
+        const int HiddenCheckMs = 500;
+
+        // Left/right collapsed pills swap the two axes before opening.
         const float PanelW = 419f;
         const float PanelH = 148f;
         const float CollapsedW = 143f;
@@ -293,7 +293,7 @@ namespace VineDock
         }
         void ShowNextNotice()
         {
-            if(expanded||openT>.001f||volumeOpen||seeking||volumeDrag||pendingNotices.Count==0)return;
+            if(expanded||openT>.001f||volumeOpen||seeking||volumeDrag||pendingNotices.Count==0||Ringing)return;
             DateTime now=DateTime.UtcNow;
             pendingNotices.RemoveAll(x=>x.Until<now);
             IslandNotice next=null;
@@ -440,9 +440,7 @@ namespace VineDock
             BackColor = Color.Black;
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint |
                      ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-            Feed.Changed += OnFeedChanged;
             LyricsService.Changed += OnLyricsChanged;
-            AdoptMedia(Feed.Media);
             userPinned = IslandCfg.UserPinned;
             if (userPinned) { expanded = true; openT = 1f; }
             try { capsState = (Win32.GetAsyncKeyState(VK_CAPITAL) & 1) != 0; } catch { }
@@ -510,6 +508,8 @@ namespace VineDock
             Appearance.Load();
             if(IslandApp.IsIslandProcess) Theme.Refresh();
             if (!IslandCfg.Enabled) { Close(); return; }
+            SyncAlerts();
+            if (timer != null && timer.Enabled && timer.Interval == HiddenCheckMs) timer.Interval = 15;
             userPinned = IslandCfg.UserPinned;
             if (userPinned) { expanded = true; openT = 1f; }
             else if (!mouseInside) { expanded = false; openT = 0f; }
@@ -549,6 +549,7 @@ namespace VineDock
         protected override void OnVisibleChanged(EventArgs e)
         {
             base.OnVisibleChanged(e);
+            if (timer != null) SyncAlerts();
             if (Visible) ForceTopMost();
         }
 
@@ -639,8 +640,8 @@ namespace VineDock
 
         protected override void Dispose(bool disposing)
         {
+            SyncAlerts(true);
             ZOrder.Forget(this);
-            Feed.Changed -= OnFeedChanged;
             LyricsService.Changed -= OnLyricsChanged;
             if (disposing)
             {
@@ -657,13 +658,32 @@ namespace VineDock
             if (Instance == this) Instance = null;
         }
 
+        internal static float FitScale(Size display, float wanted, float width, float height)
+        {
+            // Round the surface up only after fitting. Leave a fraction of a pixel
+            // for floating point products at exact monitor boundaries.
+            return Math.Min(wanted, Math.Min((display.Width - .01f)/width, (display.Height - .01f)/height));
+        }
+
+        bool positionQueued;
+        void QueueReposition()
+        {
+            if (positionQueued || !IsHandleCreated || GamePaused || sessionLocked || FullscreenHidden) return;
+            positionQueued = true;
+            BeginInvoke(new Action(delegate {
+                positionQueued = false;
+                if (IsDisposed || GamePaused || sessionLocked || FullscreenHidden || Fullscreen.Active) return;
+                Reposition();
+            }));
+        }
+
         void Reposition()
         {
             try
             {
                 Screen screen = TopBar.BarScreen();
                 dpi = Math.Max(1f, Dpi.Of(screen));
-                S = dpi * IslandCfg.Scale;
+                float previousScale = S;
                 // The notch outline flares sideways at the screen edge (17.6pt wings). With only the
                 // shadow margin the wings fell outside the surface and the top corners looked cut.
                 string dock = IslandCfg.Dock;
@@ -675,6 +695,8 @@ namespace VineDock
                 float targetH = sideDock ? Math.Max(SideH, PanelH) : PanelH;
                 bool notchShape = IslandCfg.Shape == "notch";
                 float wPad = notchShape ? Math.Max(ShadowPad, 19f) : ShadowPad;
+                S = FitScale(screen.Bounds.Size, dpi * IslandCfg.Scale, targetW + wPad * 2f,
+                    targetH + PillGap + ShadowPad * 2f);
                 int cw = (int)Math.Ceiling((targetW + wPad * 2f) * S);
                 int ch = (int)Math.Ceiling((targetH + PillGap + ShadowPad * 2f) * S);
                 // PerMonitorV2: Screen.Bounds and Form.Bounds are both physical pixels, exactly
@@ -685,6 +707,7 @@ namespace VineDock
                 int hostBottom = screen.Bounds.Bottom;
                 int hostWidth = hostRight - hostLeft;
                 int hostHeight = hostBottom - hostTop;
+                float previousRoom = compactRoom, previousCompact = compactScale;
                 compactRoom = 300f;
                 bool fitTop=IslandCfg.Dock=="top" && IslandCfg.TopBarFit;
                 barHeight=fitTop?TopBar.BarHeight:0;
@@ -718,7 +741,7 @@ namespace VineDock
                         // Keep the compact pill inside the bar. Offset slides along the bar.
                         left+=(int)Math.Round(IslandCfg.OffsetPct/100f*Math.Max(0,hostWidth-cw)/2f);
                         int lo,hi;
-                        if(IslandLayout.Read(out lo,out hi)){
+                        if(IslandLayout.Read(screen.Bounds,barHeight,out lo,out hi)){
                             compactRoom=Math.Max(CollapsedW,Math.Min(300f,(hi-lo)/Math.Max(.1f,compactScale)-(notch?14:2)));
                             int narrow=(int)Math.Ceiling((MusicWidth+(notch?12:0))*compactScale);
                             var pos=IslandLayout.Place(hostWidth,cw,narrow,left-hostLeft,lo,hi,barHeight);
@@ -737,7 +760,8 @@ namespace VineDock
                 int maxTop = hostBottom - ch + (dock == "bottom" || sideDock ? pad : 0);
                 top = Math.Max(minTop, Math.Min(top, maxTop));
                 Rectangle nb = new Rectangle(left, top, cw, ch);
-                bool moved=Bounds!=nb || priorUnder!=underBar;
+                bool moved=Bounds!=nb || priorUnder!=underBar || previousScale!=S ||
+                    previousRoom!=compactRoom || previousCompact!=compactScale;
                 if(Bounds!=nb)Bounds=nb;
                 if (surface == null || surface.Width != cw || surface.Height != ch)
                 {
@@ -748,32 +772,6 @@ namespace VineDock
                                 " dpi=" + dpi.ToString("0.00") + " S=" + S.ToString("0.00") + " surface=" + surface.Width + "x" + surface.Height);
                 }
                 if(moved && Visible)Redraw();
-            }
-            catch { }
-        }
-
-        void ApplyRegion(RectangleF r, float radius)
-        {
-            // Intentionally empty. The surface is already exactly the pill (ShadowPad/PillGap = 0),
-            // and UpdateLayeredWindow supplies per-pixel alpha. Calling SetWindowRgn while the open
-            // animation changes the rect every frame caused the island to flicker on some GPUs.
-        }
-
-        [System.Runtime.InteropServices.DllImport("gdi32.dll")]
-        static extern IntPtr CreateRoundRectRgn(int l, int t, int r, int b, int w, int h);
-        [System.Runtime.InteropServices.DllImport("user32.dll")]
-        static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool redraw);
-
-        void OnFeedChanged()
-        {
-            if(GamePaused)return;
-            try
-            {
-                if (!IsHandleCreated || IsDisposed) return;
-                BeginInvoke((Action)delegate
-                {
-                    AdoptMedia(Feed.Media);
-                });
             }
             catch { }
         }
@@ -919,7 +917,7 @@ namespace VineDock
                     {
                         capsKeyDown = true;
                         capsState=!capsState;
-                        if(expanded || openT>.001f || volumeOpen || seeking || volumeDrag ||
+                        if(Ringing || expanded || openT>.001f || volumeOpen || seeking || volumeDrag ||
                             (DateTime.Now<capsNoticeUntil && noticeIcon=="!")){
                             NotifyState("A","大写锁定",capsState?"已开启":"已关闭");
                             return Win32.CallNextHookEx(capsHook,code,wParam,lParam);
@@ -972,24 +970,20 @@ namespace VineDock
         {
                 frame++;
                 if (!IsHandleCreated || IsDisposed) return;
-                if (SuppressBuiltIn)
+                if (SuppressBuiltIn || GamePaused || GameMode.On || !IslandCfg.Enabled)
                 {
                     if (Visible) Hide();
-                    return;
-                }
-                if (!IslandCfg.Enabled)
-                {
-                    if (Visible) Hide();
-                    return;
-                }
-                if (GamePaused || GameMode.On)
-                {
-                    if (Visible) Hide();
+                    // Keep a slow fallback for changes made by the other process.
+                    if (timer.Interval != HiddenCheckMs) timer.Interval = HiddenCheckMs;
+                    StopWatch(ref downloadWatch);
+                    StopWatch(ref shotWatch);
+                    lastDeviceTick = null;
                     return;
                 }
                 DeskTick();
                 ToolsTick(DateTime.UtcNow);
                 ObserveStatus();
+                UpdateAlertHint(Environment.TickCount);
                 bool capsVisible = DateTime.Now < capsNoticeUntil;
                 bool noticeMoving=capsVisible && !Motion.Reduced && ((DateTime.UtcNow-noticeStart).TotalMilliseconds<340 ||
                     (DateTime.UtcNow-levelStart).TotalMilliseconds<190);
@@ -1001,7 +995,7 @@ namespace VineDock
                 }
                 // Only hide the surface. Native fullscreen never starts or stops game mode.
                 if (FullscreenHidden || Fullscreen.Active) { if (Visible) Hide(); return; }
-                if (!Visible && IslandCfg.Enabled) Show();
+                if (!Visible) { Show(); Redraw(); }
                 PollPlayerVolume();
                 if (volumeDrag && !LeftHeld())
                 {
@@ -1086,22 +1080,26 @@ namespace VineDock
                     lastInside = DateTime.Now;
                     hoverLock = false;
                 }
-                if(!expanded && mouseInside && !hoverLock){expanded=true;lastInside=DateTime.Now;}
+                if(!expanded && mouseInside && HoverOpens){expanded=true;lastInside=DateTime.Now;}
                 if(!expanded && userPinned)expanded=true;
-                if (expanded && !seeking && !volumeDrag && !toolDialogOpen && !pinned && !userPinned && !mouseInside && (DateTime.Now - lastInside).TotalMilliseconds > HoverCloseDelayMs) expanded = false;
+                if (expanded && !seeking && !volumeDrag && !toolDialogOpen && !pinned && !userPinned && !mouseInside && (DateTime.Now - lastInside).TotalMilliseconds > (readingAlert==null ? HoverCloseDelayMs : 2000)) expanded = false;
                 if (seeking)
                 {
                     // A layered window can lose capture before the pointer is released.
                     seekFrac = SeekFracAt(cursorClient);
                     if (!LeftHeld()) CommitSeek();
                 }
+                if(!expanded && readingAlert!=null)EndReading();
                 float target = expanded ? 1f : 0f;
                 bool transitioning=AdvancePanel(target);
                 bool playing=Playing;
-                bool animatingLyrics=expanded && playing && lyricMoving && toolPage==0 && IslandCfg.PanelLyrics;
-                bool changingSong=trackStart.HasValue && toolPage==0 && !DeskMode;
-                bool animatingWords=wordAnimating && playing && toolPage==0 && !DeskMode;
-                if(!transitioning && toolPage==0 && !DeskMode && (playing || expanded || changingSong)){
+                // A system notice completely replaces the music face. Track play
+                // state, but leave frame timing to the notice until it disappears.
+                bool musicFace = !capsVisible && readingAlert==null && !(pendingAlert!=null && !expanded) && toolPage == 0 && !DeskMode;
+                bool animatingLyrics = musicFace && expanded && playing && lyricMoving && IslandCfg.PanelLyrics;
+                bool changingSong = musicFace && trackStart.HasValue;
+                bool animatingWords = musicFace && wordAnimating && playing;
+                if (!transitioning && musicFace && (playing || expanded || changingSong)){
                     int now=Environment.TickCount;
                     if(seeking || animatingLyrics || changingSong || animatingWords || TimerDue(now,lastMediaTick,playing?(expanded?65:145):1000)){
                         lastMediaTick=now;
@@ -1114,11 +1112,11 @@ namespace VineDock
                     MediaFeed.Reconcile();
                 }
 
-                bool closingSoon=expanded && !mouseInside && !userPinned && !pinned && !toolDialogOpen;
+                bool closingSoon=expanded && readingAlert==null && !mouseInside && !userPinned && !pinned && !toolDialogOpen;
                 bool activeDownload=toolPage==2 && downloads!=null && downloads.Rate>0 &&
                     !Motion.Reduced && (DateTime.UtcNow-downloads.Time).TotalMilliseconds<380;
                 int wanted=PanelInterval(Math.Abs(target-openT)>.001f || noticeMoving || animatingLyrics || changingSong || seeking,
-                    animatingWords || seeking || volumeDrag || volumeOpen || closingSoon || activeDownload,playing && toolPage==0,expanded);
+                    animatingWords || seeking || volumeDrag || volumeOpen || closingSoon || activeDownload,playing && musicFace,expanded);
                 if (timer.Interval != wanted) timer.Interval = wanted;
         }
 
@@ -1150,6 +1148,8 @@ namespace VineDock
         {
             base.OnMouseWheel(e);
             if(e.Delta==0)return;
+            if(readingAlert!=null){ChangeAlertPage(e.Delta>0?-1:1);return;}
+            if(pendingAlert!=null)return;
             if(expanded && toolPage==0 && !DeskMode &&
                 (HitAt(e.Location)=="volume" || (volumeOpen && VolumePanel().Contains(HitPoint(e.Location)))))
             {
@@ -1195,7 +1195,7 @@ namespace VineDock
                     return;
                 }
             }
-            if(!expanded && !hoverLock){
+            if(!expanded && HoverOpens){
                 expanded=true;
                 if(timer!=null)timer.Interval=15;
                 AdvancePanel(1f);
@@ -1203,6 +1203,11 @@ namespace VineDock
             if (seeking)
             {
                 seekFrac = SeekFracAt(e.Location);
+                return;
+            }
+            if(readingAlert!=null || pendingAlert!=null)
+            {
+                Cursor=Cursors.Hand;
                 return;
             }
             string id = HitAt(e.Location);
@@ -1220,7 +1225,7 @@ namespace VineDock
         {
             base.OnMouseEnter(e);
             mouseInside = true;
-            if(!expanded && !hoverLock){
+            if(!expanded && HoverOpens){
                 expanded=true;lastInside=DateTime.Now;
                 if(timer!=null)timer.Interval=15;
                 AdvancePanel(1f);
@@ -1230,6 +1235,10 @@ namespace VineDock
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
+            if(e.Button==MouseButtons.Left && AlertClick(HitPoint(e.Location)))return;
+            if(e.Button==MouseButtons.Right && (readingAlert!=null || pendingAlert!=null)){
+                ClearAlerts();Redraw();return;
+            }
             if(e.Button==MouseButtons.Right){
                 if(volumeOpen){volumeOpen=false;volumeDrag=false;Capture=false;Redraw();return;}
                 if(seeking)CancelSeek();
@@ -1493,7 +1502,7 @@ namespace VineDock
 
         void Redraw()
         {
-            if (GamePaused || !IsHandleCreated) return;
+            if (GamePaused || sessionLocked || FullscreenHidden || Fullscreen.Active || !IsHandleCreated) return;
             if (batchingPaint){paintRequested=true;return;}
             if (surface == null) Reposition();
             if (surface == null) return;
@@ -1535,7 +1544,7 @@ namespace VineDock
             bool capsNotice = DateTime.Now < capsNoticeUntil;
             string dock = IslandCfg.Dock;
             bool sideDock = dock == "left" || dock == "right";
-            bool sideLayout = SidePanelMode;
+            bool sideLayout = readingAlert==null && SidePanelMode;
             float collapsedW = sideDock ? CollapsedH : MusicWidth;
             float collapsedH = sideDock ? CollapsedW : CollapsedH;
             float targetW = sideLayout ? SideW : PanelW;
@@ -1591,10 +1600,22 @@ namespace VineDock
             {
                 DrawCapsNotice(g, pal);
                 g.Restore(state);
-                ApplyRegion(panelRect, radius);
                 return;
             }
 
+            if(readingAlert!=null)
+            {
+                DrawAlertPage(g,pal);
+                if(pendingAlert!=null)DrawUnread(g,pal);
+                g.Restore(state);
+                return;
+            }
+            if(pendingAlert!=null && openT<.001f)
+            {
+                DrawAlertHint(g,pal,pendingAlert);
+                g.Restore(state);
+                return;
+            }
             if (openT < 0.72f)
             {
                 int alpha = (int)Math.Round(255 * Math.Min(1f, (0.72f - openT) / 0.35f));
@@ -1605,12 +1626,10 @@ namespace VineDock
                 int alpha = (int)Math.Round(255 * Math.Min(1f, (openT - 0.28f) / 0.45f));
                 if (alpha > 0) {if(toolPage!=0)DrawTools(g,pal,alpha);else if(DeskMode)DrawDesk(g,pal,alpha);else if(sideLayout)DrawSideExpanded(g,pal,alpha);else DrawExpanded(g, pal, alpha);}
             }
+            if(pendingAlert!=null)DrawUnread(g,pal);
             g.Restore(state);
-            ApplyRegion(panelRect, radius);
         }
 
-        // Brief toast shown in place of the collapsed pill when Caps Lock flips. The keycap
-        // carries the state; no permanent label is added anywhere else in the island.
         void DrawCapsNotice(Graphics g, Palette pal)
         {
             float pad = 9f * S;
@@ -1627,9 +1646,10 @@ namespace VineDock
                 20f, FontStyle.Bold, pal.Ink, StringAlignment.Center);
 
             float tx = keyRect.Right + 12f * S;
-            DrawText(g, noticeTitle??"大写锁定", tx, panelRect.Top + 11f * S, 190f * S, 20f * S,
+            float textWidth = panelRect.Right - tx - 40f * S;
+            DrawText(g, noticeTitle??"大写锁定", tx, panelRect.Top + 11f * S, textWidth, 20f * S,
                 IslandType.Title, FontStyle.Bold, pal.Ink, StringAlignment.Near);
-            DrawText(g, noticeTitle==null?(capsState ? "已开启" : "已关闭"):noticeDetail, tx, panelRect.Top + 31f * S, 190f * S, 18f * S,
+            DrawText(g, noticeTitle==null?(capsState ? "已开启" : "已关闭"):noticeDetail, tx, panelRect.Top + 31f * S, textWidth, 18f * S,
                 IslandType.Meta, FontStyle.Regular, pal.Muted, StringAlignment.Near);
 
             if(noticeIcon=="♪"){

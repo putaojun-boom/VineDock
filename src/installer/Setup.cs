@@ -2,6 +2,8 @@
 using System.Diagnostics;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
@@ -23,7 +25,6 @@ class VineDockSetup
     static string DataDir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), AppName); } }
     static string RoamingDir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), AppName); } }
     static string TargetExe { get { return Path.Combine(TargetDir, AppName + ".exe"); } }
-    static string TargetIsland { get { return Path.Combine(TargetDir, "VineIsland.exe"); } }
     static string TargetUninstall { get { return Path.Combine(TargetDir, "Uninstall.exe"); } }
 
     [STAThread]
@@ -36,7 +37,13 @@ class VineDockSetup
         if (selfTest) return RunSelfTest();
 
         string snapDir = ArgValue(args, "/SNAP=");
-        if (!string.IsNullOrEmpty(snapDir)) { SetupForm.SnapAll(snapDir); return 0; }
+        if (!string.IsNullOrEmpty(snapDir))
+        {
+            float snapScale = 0f;
+            float.TryParse(ArgValue(args, "/SNAPSCALE=") ?? "", NumberStyles.Float, CultureInfo.InvariantCulture, out snapScale);
+            SetupForm.SnapAll(snapDir, snapScale);
+            return 0;
+        }
 
         if (silent)
         {
@@ -130,11 +137,11 @@ class VineDockSetup
         return full;
     }
 
-    internal static void WithRollback(string folder, Action install)
+    internal static void WithRollback(string folder, InstallerArchive archive, Action install)
     {
         var files=new List<string>{"VineDock.exe","VineIsland.exe","VineDockRecovery.exe","Uninstall.exe","settings.ico","mirror.ico","vinedock.ico","apps.ico","version.txt"};
-        ForEachIcon(delegate(string name, ZipArchiveEntry entry) { files.Add(name); });
-        ForEachMirrorFile(delegate(string name, ZipArchiveEntry entry) { files.Add(Path.Combine("tools",name)); });
+        files.AddRange(archive.Icons.Keys);
+        files.AddRange(archive.Mirror.Keys);
         var createdFolders=new List<string>();
         foreach (string sub in new[]{"icons","icons-dark"})
         {
@@ -206,6 +213,28 @@ class VineDockSetup
             }
         }
     }
+    internal static void InstallFiles(string folder, InstallerArchive archive, Action<string> status)
+    {
+        WithRollback(folder, archive, delegate {
+            Report(status, "正在写入主程序…");
+            InstallPayload(archive, "VineDockPayload.exe", Path.Combine(folder, "VineDock.exe"));
+            Report(status, "正在写入灵动岛…");
+            InstallPayload(archive, "VineIslandPayload.exe", Path.Combine(folder, "VineIsland.exe"));
+            Report(status, "正在写入卸载程序…");
+            InstallPayload(archive, "RecoveryPayload.exe", Path.Combine(folder, "VineDockRecovery.exe"));
+            InstallPayload(archive, "UninstallPayload.exe", Path.Combine(folder, "Uninstall.exe"));
+            InstallPayload(archive, "SettingsIcon.ico", Path.Combine(folder, "settings.ico"));
+            InstallPayload(archive, "MirrorIcon.ico", Path.Combine(folder, "mirror.ico"));
+            InstallPayload(archive, "BrandIcon.ico", Path.Combine(folder, "vinedock.ico"));
+            InstallPayload(archive, "AppsIcon.ico", Path.Combine(folder, "apps.ico"));
+            Report(status, "正在写入应用图标…");
+            ExtractFiles(folder, archive.Icons);
+            Report(status, "正在写入手机镜像引擎…");
+            ExtractFiles(folder, archive.Mirror);
+            WriteInstallInfo(folder);
+        });
+    }
+
     static void Install(string dir, bool desktopShortcut, bool startMenuShortcut, Action<string> status)
     {
         TargetDir = NormalizeDir(dir);
@@ -222,37 +251,24 @@ class VineDockSetup
             throw new IOException("没有写入权限：\n" + TargetDir + "\n\n请换一个当前用户可写的文件夹，或使用默认位置。\n\n" + ex.Message, ex);
         }
 
-        Report(status, "正在关闭旧版本…");
-        InstallationProcesses.Stop(TargetDir);
-        Thread.Sleep(350);
+        Report(status, "正在校验安装包…");
+        using (var archive = InstallerArchive.Open())
+        {
+            Report(status, "正在关闭旧版本…");
+            InstallationProcesses.Stop(TargetDir);
+            Thread.Sleep(350);
 
-        WithRollback(TargetDir,delegate {
-        Report(status, "正在写入主程序…");
-        InstallPayload("VineDockPayload.exe", TargetExe, "主程序");
-        Report(status, "正在写入灵动岛…");
-        InstallPayload("VineIslandPayload.exe", TargetIsland, "独立灵动岛");
-        Report(status, "正在写入卸载程序…");
-        InstallPayload("RecoveryPayload.exe", Path.Combine(TargetDir,"VineDockRecovery.exe"), "恢复工具");
-        InstallPayload("UninstallPayload.exe", TargetUninstall, "卸载程序");
-        InstallPayload("SettingsIcon.ico", Path.Combine(TargetDir, "settings.ico"), "设置图标");
-        InstallPayload("MirrorIcon.ico", Path.Combine(TargetDir, "mirror.ico"), "镜像图标");
-        InstallPayload("BrandIcon.ico", Path.Combine(TargetDir, "vinedock.ico"), "品牌图标");
-        InstallPayload("AppsIcon.ico", Path.Combine(TargetDir, "apps.ico"), "应用图标");
-        Report(status, "正在写入应用图标…");
-        InstallIconPack(TargetDir);
-        Report(status, "正在写入手机镜像引擎…");
-        InstallMirrorPack(TargetDir);
-        WriteInstallInfo();
-        });
-        RefreshRoamingIconPack();
+            InstallFiles(TargetDir, archive, status);
+            RefreshRoamingIconPack();
 
-        Report(status, "正在创建快捷方式…");
-        CreateShortcuts(desktopShortcut, startMenuShortcut);
-        CreatePanelShortcuts();
+            Report(status, "正在创建快捷方式…");
+            CreateShortcuts(desktopShortcut, startMenuShortcut);
+            CreatePanelShortcuts();
 
-        Report(status, "正在写入应用和功能卸载项…");
-        WriteUninstallEntry();
-        EnsureDefaultConfig();
+            Report(status, "正在写入应用和功能卸载项…");
+            WriteUninstallEntry();
+            EnsureDefaultConfig(archive);
+        }
         CleanupLegacyLocalSend();
         EnsureAutostart();
         EnsureLightThemeDefault();
@@ -294,31 +310,30 @@ class VineDockSetup
     // widgets.txt, iconmap.txt, avatar.png, launchpad-sort.txt and launchpad-usage.txt bytes
     // baked into assets\defaults and embedded in the installer. Existing files are never
     // overwritten, so an upgrade keeps every user config hash unchanged.
-    static void EnsureDefaultConfig()
+    static void EnsureDefaultConfig(InstallerArchive archive)
     {
         try
         {
             if (!Directory.Exists(RoamingDir)) Directory.CreateDirectory(RoamingDir);
             string dockPath=Path.Combine(RoamingDir,"dock.txt");
             bool fresh=!File.Exists(dockPath) && !File.Exists(dockPath+".bak") && !File.Exists(Path.Combine(RoamingDir,"widgets.txt"));
-            WriteDefaultIfMissing("DefaultDock.txt", dockPath, true);
+            WriteDefaultIfMissing(archive, "DefaultDock.txt", dockPath, true);
             if(fresh)File.AppendAllText(dockPath,"\n@welcome-pending on\n",new UTF8Encoding(false));
-            WriteDefaultIfMissing("DefaultWidgets.txt", Path.Combine(RoamingDir, "widgets.txt"), false);
-            WriteDefaultIfMissing("DefaultIconMap.txt", Path.Combine(RoamingDir, "iconmap.txt"), false);
-            WriteDefaultIfMissing("DefaultAvatar.png", Path.Combine(RoamingDir, "avatar.png"), false);
-            WriteDefaultIfMissing("DefaultLaunchpadSort.txt", Path.Combine(RoamingDir, "launchpad-sort.txt"), false);
-            WriteDefaultIfMissing("DefaultLaunchpadUsage.txt", Path.Combine(RoamingDir, "launchpad-usage.txt"), false);
+            WriteDefaultIfMissing(archive, "DefaultWidgets.txt", Path.Combine(RoamingDir, "widgets.txt"), false);
+            WriteDefaultIfMissing(archive, "DefaultIconMap.txt", Path.Combine(RoamingDir, "iconmap.txt"), false);
+            WriteDefaultIfMissing(archive, "DefaultAvatar.png", Path.Combine(RoamingDir, "avatar.png"), false);
+            WriteDefaultIfMissing(archive, "DefaultLaunchpadSort.txt", Path.Combine(RoamingDir, "launchpad-sort.txt"), false);
+            WriteDefaultIfMissing(archive, "DefaultLaunchpadUsage.txt", Path.Combine(RoamingDir, "launchpad-usage.txt"), false);
         }
         catch (Exception ex) { Trace("default config failed: " + ex.Message); }
     }
 
-    static void WriteDefaultIfMissing(string resource, string path, bool expandDock)
+    static void WriteDefaultIfMissing(InstallerArchive archive, string resource, string path, bool expandDock)
     {
         if (File.Exists(path)) return;
         byte[] data;
-        using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream(resource))
+        using (Stream s = archive.Entry(resource).Open())
         {
-            if (s == null) throw new InvalidOperationException("安装器内缺少默认配置资源：" + resource);
             using (var ms = new MemoryStream())
             {
                 s.CopyTo(ms);
@@ -390,110 +405,34 @@ class VineDockSetup
             file.WriteByte(1);
     }
 
-    static void InstallPayload(string resource, string target, string label)
+    static void InstallPayload(InstallerArchive archive, string resource, string target)
     {
-        string temp = Path.Combine(Path.GetTempPath(), "VineDock-payload-" + Guid.NewGuid().ToString("N") + ".exe");
-        using (Stream res = Assembly.GetExecutingAssembly().GetManifestResourceStream(resource))
+        // The transaction already saved the previous file. Stream to the
+        // destination once, retrying if the old process still has a file open.
+        var entry = archive.Entry(resource);
+        for (int i = 0; i < 10; i++)
         {
-            if (res == null) throw new InvalidOperationException("安装器内缺少" + label + "资源。");
-            using (FileStream fs = File.Create(temp)) res.CopyTo(fs);
-        }
-
-        try
-        {
-            bool copied = false;
-            for (int i = 0; i < 10 && !copied; i++)
+            try
             {
-                try { File.Copy(temp, target, true); copied = true; }
-                catch (IOException) { Thread.Sleep(400); }
-                catch (UnauthorizedAccessException) { Thread.Sleep(400); }
+                using (var input = entry.Open())
+                using (var file = File.Create(target)) input.CopyTo(file);
+                return;
             }
-            if (!copied) throw new IOException("无法写入 " + target + "，请关闭正在运行的 VineDock 后重试。");
+            catch (IOException) { Thread.Sleep(400); }
+            catch (UnauthorizedAccessException) { Thread.Sleep(400); }
         }
-        finally
-        {
-            try { File.Delete(temp); } catch { }
-        }
+        throw new IOException("无法写入 " + target + "，请关闭正在运行的 VineDock 后重试。");
     }
 
-    // Use the same validated list for both the rollback snapshot and extraction.
-    static void ForEachIcon(Action<string, ZipArchiveEntry> visit)
+    // Use the same validated paths for the rollback snapshot and extraction.
+    static void ExtractFiles(string dir, Dictionary<string,ZipArchiveEntry> files)
     {
-        using (Stream res = Assembly.GetExecutingAssembly().GetManifestResourceStream("IconPack.zip"))
+        foreach (var item in files)
         {
-            if (res == null) throw new InvalidDataException("缺少内置图标包。");
-            using (var zip = new ZipArchive(res, ZipArchiveMode.Read))
-            {
-                var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var entry in zip.Entries)
-                {
-                    string[] parts = entry.FullName.Replace('\\','/').Split('/');
-                    if (parts.Length != 2 || (parts[0] != "icons" && parts[0] != "icons-dark") ||
-                        parts[1].IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
-                        !parts[1].EndsWith(".png",StringComparison.OrdinalIgnoreCase) ||
-                        !names.Add(parts[0]+"/"+parts[1]))
-                        throw new InvalidDataException("内置图标包目录异常。");
-                    visit(Path.Combine(parts[0],parts[1]),entry);
-                }
-                if (names.Count == 0) throw new InvalidDataException("内置图标包为空。");
-            }
-        }
-    }
-
-    static void InstallIconPack(string dir)
-    {
-        ForEachIcon(delegate(string name, ZipArchiveEntry entry)
-        {
-            string path=Path.Combine(dir,name);
+            string path = Path.Combine(dir, item.Key);
             Directory.CreateDirectory(Path.GetDirectoryName(path));
-            entry.ExtractToFile(path,true);
-        });
-    }
-
-    static void ForEachMirrorFile(Action<string, ZipArchiveEntry> visit)
-    {
-        using (Stream res = Assembly.GetExecutingAssembly().GetManifestResourceStream("MirrorDockPayload.zip"))
-        {
-            if (res == null) throw new InvalidDataException("缺少内置手机镜像引擎包。");
-            using (var zip = new ZipArchive(res, ZipArchiveMode.Read))
-            {
-                var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                bool hasExe = false;
-                foreach (var entry in zip.Entries)
-                {
-                    string raw = entry.FullName.Replace('\\','/');
-                    if (raw.EndsWith("/")) continue;
-                    string[] parts = raw.Split('/');
-                    if (parts.Length < 2 || parts.Length > 3 || parts[0] != "MirrorDock")
-                        throw new InvalidDataException("内置手机镜像引擎包目录异常。");
-                    for (int i = 0; i < parts.Length; i++)
-                    {
-                        string p = parts[i];
-                        if (p.Length == 0 || p == "." || p == ".." || p.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-                            throw new InvalidDataException("内置手机镜像引擎包目录异常。");
-                    }
-                    string name = String.Join("\\", parts);
-                    if (!names.Add(name)) throw new InvalidDataException("内置手机镜像引擎包存在重复文件。");
-                    if (parts.Length == 2 && String.Equals(parts[1], "mirror_dock.exe", StringComparison.OrdinalIgnoreCase))
-                    {
-                        if (entry.Length < 10000000) throw new InvalidDataException("内置手机镜像引擎文件过小。");
-                        hasExe = true;
-                    }
-                    visit(name, entry);
-                }
-                if (!hasExe || names.Count == 0) throw new InvalidDataException("内置手机镜像引擎包缺少 mirror_dock.exe。");
-            }
+            item.Value.ExtractToFile(path, true);
         }
-    }
-
-    static void InstallMirrorPack(string dir)
-    {
-        ForEachMirrorFile(delegate(string name, ZipArchiveEntry entry)
-        {
-            string path=Path.Combine(dir,"tools",name);
-            Directory.CreateDirectory(Path.GetDirectoryName(path));
-            entry.ExtractToFile(path,true);
-        });
     }
 
     internal static void SeedIcons(string from,string to)
@@ -634,14 +573,12 @@ class VineDockSetup
         }
     }
 
-    static void WriteInstallInfo()
+    static void WriteInstallInfo(string folder)
     {
-        {
-            File.WriteAllText(Path.Combine(TargetDir, "version.txt"),
-                AppName + " " + Version + "\r\nInstallLocation=" + TargetDir +
-                "\r\nInstalledAt=" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "\r\n",
-                new UTF8Encoding(false));
-        }
+        File.WriteAllText(Path.Combine(folder, "version.txt"),
+            AppName + " " + Version + "\r\nInstallLocation=" + folder +
+            "\r\nInstalledAt=" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "\r\n",
+            new UTF8Encoding(false));
     }
 
     static int DirSizeKb(string dir)
@@ -723,619 +660,762 @@ class VineDockSetup
     static int RunSelfTest()
     {
         string log = Path.Combine(Path.GetTempPath(), "VineDock-setup-selftest.txt");
+        string probe = Path.Combine(Path.GetTempPath(), "VineDock-test-" + Guid.NewGuid().ToString("N"));
+        string target = Path.Combine(probe, "VineDock.exe");
+        string islandFile = Path.Combine(probe, "VineIsland.exe");
+        string uninstallFile = Path.Combine(probe, "Uninstall.exe");
         try
         {
-            long payload = ExtractResourceSize("VineDockPayload.exe", "VineDock-selftest-payload.exe");
-            if (payload < 1000000) throw new Exception("payload too small: " + payload);
-            long island = ExtractResourceSize("VineIslandPayload.exe", "VineIsland-selftest-payload.exe");
-            if (island < 1000000) throw new Exception("island payload too small: " + island);
-            long uninstall = ExtractResourceSize("UninstallPayload.exe", "VineUninstall-selftest-payload.exe");
-            if (uninstall < 100000) throw new Exception("uninstall payload too small: " + uninstall);
-
-            string uver = "";
-            try { uver = FileVersionInfo.GetVersionInfo(Path.Combine(Path.GetTempPath(), "VineUninstall-selftest-payload.exe")).FileVersion; } catch { }
-
-            long mirror = 0;
-            using (Stream mres = Assembly.GetExecutingAssembly().GetManifestResourceStream("MirrorIcon.ico"))
+            using (var archive = InstallerArchive.Open())
             {
-                if (mres == null) throw new Exception("mirror icon missing");
-                mirror = mres.Length;
+                Directory.CreateDirectory(probe);
+                long payload = ExtractResourceSize(archive, "VineDockPayload.exe", target);
+                if (payload < 1000000) throw new Exception("payload too small: " + payload);
+                long island = ExtractResourceSize(archive, "VineIslandPayload.exe", islandFile);
+                if (island < 1000000) throw new Exception("island payload too small: " + island);
+                long uninstall = ExtractResourceSize(archive, "UninstallPayload.exe", uninstallFile);
+                if (uninstall < 100000) throw new Exception("uninstall payload too small: " + uninstall);
+
+                string uver = "";
+                try { uver = FileVersionInfo.GetVersionInfo(uninstallFile).FileVersion; } catch { }
+
+                long mirror = archive.Entry("MirrorIcon.ico").Length;
                 if (mirror < 10000) throw new Exception("mirror icon too small: " + mirror);
-            }
+                long engine = archive.Entry("MirrorDock/mirror_dock.exe").Length;
 
-            long engine = 0;
-            using (Stream eres = Assembly.GetExecutingAssembly().GetManifestResourceStream("MirrorDockPayload.zip"))
-            {
-                if (eres == null) throw new Exception("mirror engine payload missing");
-                using (var ez = new ZipArchive(eres, ZipArchiveMode.Read))
+                string lnk = Path.Combine(Path.GetTempPath(), "VineDock-selftest-" + Guid.NewGuid().ToString("N") + ".lnk");
+                bool shortcut;
+                try
                 {
-                    ZipArchiveEntry exe = null;
-                    bool hasUsb = false;
-                    foreach (ZipArchiveEntry entry in ez.Entries)
-                    {
-                        string n = entry.FullName.Replace('\\','/');
-                        if (n == "MirrorDock/mirror_dock.exe") exe = entry;
-                        else if (n == "MirrorDock/install_apple_usb_support.cmd") hasUsb = true;
-                    }
-                    if (exe == null) throw new Exception("mirror_dock.exe missing in payload");
-                    engine = exe.Length;
-                    if (engine < 10000000) throw new Exception("mirror_dock.exe too small: " + engine);
-                    if (!hasUsb) throw new Exception("USB support script missing in payload");
+                    CreateShortcut(lnk, target, Path.GetTempPath(), "/safe", "old", target);
+                    CreateShortcut(lnk, target, Path.GetTempPath(), "updated", target);
+                    object shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+                    object link = shell.GetType().InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { lnk });
+                    Type t = link.GetType();
+                    shortcut = File.Exists(lnk)
+                        && string.IsNullOrEmpty((string)t.InvokeMember("Arguments", BindingFlags.GetProperty, null, link, null))
+                        && (string)t.InvokeMember("Description", BindingFlags.GetProperty, null, link, null) == "updated";
                 }
+                finally { try { File.Delete(lnk); } catch { } }
+
+                bool pathOk = String.Equals(NormalizeDir(probe), probe, StringComparison.OrdinalIgnoreCase);
+                string result = "ok payload=" + payload + " island=" + island + " uninstall=" + uninstall +
+                    " uver=" + uver + " mirror=" + mirror + " engine=" + engine + " shortcut=" + shortcut + " path=" + pathOk + " version=" + Version;
+                File.WriteAllText(log, result);
+                return (shortcut && pathOk && uver.StartsWith(Version) && engine > 0) ? 0 : 2;
             }
-
-            string lnk = Path.Combine(Path.GetTempPath(), "VineDock-selftest-" + Guid.NewGuid().ToString("N") + ".lnk");
-            string target = Path.Combine(Path.GetTempPath(), "VineDock-selftest-payload.exe");
-            bool shortcut;
-            try
-            {
-                CreateShortcut(lnk, target, Path.GetTempPath(), "/safe", "old", target);
-                CreateShortcut(lnk, target, Path.GetTempPath(), "updated", target);
-                object shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-                object link = shell.GetType().InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { lnk });
-                Type t = link.GetType();
-                shortcut = File.Exists(lnk)
-                    && string.IsNullOrEmpty((string)t.InvokeMember("Arguments", BindingFlags.GetProperty, null, link, null))
-                    && (string)t.InvokeMember("Description", BindingFlags.GetProperty, null, link, null) == "updated";
-            }
-            finally { try { File.Delete(lnk); } catch { } }
-
-            string probe = Path.Combine(Path.GetTempPath(), "VineDock-selftest-dir");
-            Directory.CreateDirectory(probe);
-            string normalized = NormalizeDir(probe);
-            bool pathOk = normalized.EndsWith("VineDock-selftest-dir", StringComparison.OrdinalIgnoreCase);
-            try { Directory.Delete(probe, true); } catch { }
-
-            string result = "ok payload=" + payload + " island=" + island + " uninstall=" + uninstall +
-                " uver=" + uver + " mirror=" + mirror + " engine=" + engine + " shortcut=" + shortcut + " path=" + pathOk + " version=" + Version;
-            File.WriteAllText(log, result);
-            return (shortcut && pathOk && uver.StartsWith(Version) && engine > 0) ? 0 : 2;
         }
         catch (Exception ex)
         {
             try { File.WriteAllText(log, "fail " + ex); } catch { }
             return 3;
         }
+        finally
+        {
+            TryDelete(target);
+            TryDelete(islandFile);
+            TryDelete(uninstallFile);
+            try { Directory.Delete(probe, false); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
     }
 
-    static long ExtractResourceSize(string resource, string tempName)
+    static long ExtractResourceSize(InstallerArchive archive, string resource, string path)
     {
-        string temp = Path.Combine(Path.GetTempPath(), tempName);
-        using (Stream res = Assembly.GetExecutingAssembly().GetManifestResourceStream(resource))
-        {
-            if (res == null) throw new Exception(resource + " missing");
-            using (FileStream fs = File.Create(temp)) res.CopyTo(fs);
-        }
-        long len = new FileInfo(temp).Length;
-        return len;
+        InstallPayload(archive, resource, path);
+        return new FileInfo(path).Length;
     }
 }
 
-// 2.1.4: 安装向导重做——标准 Windows 向导外观：白底、细分割线、原生按钮，
-// 去掉彩色横幅、圆点步骤条和装饰性对勾，只保留必要的信息层级。
+// 1.0.43: 安装向导重做——克制的 macOS 风格卡片布局与精简文案，保留 Windows 标题栏、
+// Esc/Enter、Tab 顺序、滚轮滚动和原生选择文件夹对话框。所有尺寸与字体按当前显示器
+// DPI 缩放，跨显示器时重新排版。
+static class SetupLook
+{
+    internal static float Ui = 1f;
+    internal static readonly Color PageBack = Color.FromArgb(245, 245, 247);
+    internal static readonly Color Ink = Color.FromArgb(29, 29, 31);
+    internal static readonly Color InkSoft = Color.FromArgb(78, 78, 84);
+    internal static readonly Color Muted = Color.FromArgb(110, 110, 117);
+    internal static readonly Color Line = Color.FromArgb(229, 229, 234);
+    internal static readonly Color CardLine = Color.FromArgb(226, 226, 231);
+    internal static readonly Color BoxLine = Color.FromArgb(210, 210, 215);
+    internal static readonly Color Accent = Color.FromArgb(10, 132, 255);
+    internal static readonly Color AccentHover = Color.FromArgb(64, 156, 255);
+    internal static readonly Color AccentPressed = Color.FromArgb(0, 110, 220);
+    internal static readonly Color Good = Color.FromArgb(48, 209, 88);
+
+    static string family;
+    internal static string Family
+    {
+        get
+        {
+            if (family != null) return family;
+            foreach (string name in new string[] { "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei" })
+            {
+                try { using (FontFamily ff = new FontFamily(name)) { family = name; return family; } }
+                catch { }
+            }
+            try { family = SystemFonts.MessageBoxFont.FontFamily.Name; } catch { family = "Microsoft YaHei UI"; }
+            return family;
+        }
+    }
+
+    internal static int Px(float v) { return (int)Math.Round(v * Ui); }
+    internal static Font Font(float px, FontStyle style)
+    {
+        return new Font(Family, px * Ui, style, GraphicsUnit.Pixel);
+    }
+    internal static GraphicsPath Round(RectangleF r, float radius)
+    {
+        var p = new GraphicsPath();
+        float d = Math.Max(1f, radius * 2f);
+        p.AddArc(r.Left, r.Top, d, d, 180, 90);
+        p.AddArc(r.Right - d, r.Top, d, d, 270, 90);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        p.AddArc(r.Left, r.Bottom - d, d, d, 90, 90);
+        p.CloseFigure();
+        return p;
+    }
+}
+
+sealed class UiButton : Button
+{
+    readonly bool primary;
+    bool hover, down;
+
+    internal UiButton(string text, bool primary)
+    {
+        Text = text;
+        this.primary = primary;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+            ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
+            ControlStyles.SupportsTransparentBackColor, true);
+        FlatStyle = FlatStyle.Flat;
+        FlatAppearance.BorderSize = 0;
+        BackColor = Color.Transparent;
+        UseVisualStyleBackColor = false;
+        Cursor = Cursors.Hand;
+        TabStop = true;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+        float k = SetupLook.Ui;
+        g.Clear(Parent != null ? Parent.BackColor : SetupLook.PageBack);
+        var r = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
+        Color fill, edge, ink;
+        if (!Enabled)
+        {
+            fill = primary ? Color.FromArgb(188, 214, 243) : Color.FromArgb(246, 246, 248);
+            edge = primary ? fill : Color.FromArgb(228, 228, 232);
+            ink = primary ? Color.White : Color.FromArgb(168, 168, 174);
+        }
+        else if (primary)
+        {
+            fill = down ? SetupLook.AccentPressed : hover ? SetupLook.AccentHover : SetupLook.Accent;
+            edge = fill;
+            ink = Color.White;
+        }
+        else
+        {
+            fill = down ? Color.FromArgb(229, 229, 234) : hover ? Color.FromArgb(238, 238, 242) : Color.White;
+            edge = SetupLook.BoxLine;
+            ink = SetupLook.Ink;
+        }
+        using (GraphicsPath path = SetupLook.Round(r, 10f * k))
+        {
+            using (var b = new SolidBrush(fill)) g.FillPath(b, path);
+            if (!primary || !Enabled)
+                using (var p = new Pen(edge, Math.Max(1f, k))) g.DrawPath(p, path);
+        }
+        using (Font font = SetupLook.Font(13f, primary ? FontStyle.Bold : FontStyle.Regular))
+        {
+            var flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+            TextRenderer.DrawText(g, Text, font, ClientRectangle, ink, flags);
+        }
+        if (Focused && ShowFocusCues && Enabled)
+        {
+            var ring = new RectangleF(3.5f * k, 3.5f * k, Width - 7f * k, Height - 7f * k);
+            using (GraphicsPath path = SetupLook.Round(ring, 8f * k))
+            using (var p = new Pen(primary ? Color.White : SetupLook.Accent, 2f * k))
+                g.DrawPath(p, path);
+        }
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hover = true; Invalidate(); }
+    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = false; down = false; Invalidate(); }
+    protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left) { down = true; Invalidate(); } }
+    protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); down = false; Invalidate(); }
+    protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+    protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+    protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); hover = false; down = false; Invalidate(); }
+}
+
+sealed class UiCheckBox : CheckBox
+{
+    bool hover;
+
+    internal UiCheckBox(string text)
+    {
+        Text = text;
+        AutoSize = false;
+        BackColor = SetupLook.PageBack;
+        ForeColor = SetupLook.Ink;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+            ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
+            ControlStyles.SupportsTransparentBackColor, true);
+        Cursor = Cursors.Hand;
+        TabStop = true;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+        float k = SetupLook.Ui;
+        g.Clear(BackColor);
+        float box = 16f * k;
+        float x = 1f * k, y = (Height - box) / 2f;
+        var r = new RectangleF(x, y, box, box);
+        if (Checked)
+        {
+            using (GraphicsPath path = SetupLook.Round(r, 4.5f * k))
+            using (var b = new SolidBrush(Enabled ? SetupLook.Accent : Color.FromArgb(188, 214, 243)))
+                g.FillPath(b, path);
+            using (var pen = new Pen(Color.White, Math.Max(1.6f, 2f * k)))
+            {
+                pen.StartCap = LineCap.Round; pen.EndCap = LineCap.Round; pen.LineJoin = LineJoin.Round;
+                g.DrawLines(pen, new PointF[]
+                {
+                    new PointF(x + box * 0.27f, y + box * 0.53f),
+                    new PointF(x + box * 0.44f, y + box * 0.70f),
+                    new PointF(x + box * 0.75f, y + box * 0.32f)
+                });
+            }
+        }
+        else
+        {
+            using (GraphicsPath path = SetupLook.Round(r, 4.5f * k))
+            {
+                using (var b = new SolidBrush(hover ? Color.FromArgb(246, 246, 249) : Color.White)) g.FillPath(b, path);
+                using (var p = new Pen(SetupLook.BoxLine, Math.Max(1f, 1.2f * k))) g.DrawPath(p, path);
+            }
+        }
+        if (Focused && ShowFocusCues)
+        {
+            using (GraphicsPath path = SetupLook.Round(new RectangleF(x - 2.5f * k, y - 2.5f * k, box + 5f * k, box + 5f * k), 6.5f * k))
+            using (var p = new Pen(SetupLook.Accent, 1.5f * k))
+                g.DrawPath(p, path);
+        }
+        using (Font font = SetupLook.Font(13f, FontStyle.Regular))
+        {
+            var textRect = new Rectangle((int)Math.Round(24f * k), 0, Math.Max(0, Width - (int)Math.Round(24f * k)), Height);
+            var flags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
+                TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis;
+            TextRenderer.DrawText(g, Text, font, textRect, Enabled ? SetupLook.Ink : SetupLook.Muted, flags);
+        }
+    }
+
+    protected override void OnCheckedChanged(EventArgs e) { base.OnCheckedChanged(e); Invalidate(); }
+    protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hover = true; Invalidate(); }
+    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = false; Invalidate(); }
+    protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+    protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+}
+
+sealed class UiProgress : Control
+{
+    int value;
+
+    internal UiProgress()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+            ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        BackColor = SetupLook.PageBack;
+    }
+
+    internal int Value
+    {
+        get { return value; }
+        set
+        {
+            int v = Math.Max(0, Math.Min(100, value));
+            if (v != this.value) { this.value = v; Invalidate(); }
+        }
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(BackColor);
+        var track = new RectangleF(0f, 0f, Width, Height);
+        using (GraphicsPath path = SetupLook.Round(track, Height / 2f))
+        using (var b = new SolidBrush(Color.FromArgb(228, 228, 233)))
+            g.FillPath(b, path);
+        if (value <= 0) return;
+        float fillW = Math.Max(Height, Width * value / 100f);
+        using (GraphicsPath path = SetupLook.Round(new RectangleF(0f, 0f, fillW, Height), Height / 2f))
+        using (var b = new SolidBrush(SetupLook.Accent))
+            g.FillPath(b, path);
+    }
+}
+
+sealed class UiCard : Panel
+{
+    readonly float radius;
+
+    internal UiCard(float radius)
+    {
+        this.radius = radius;
+        BackColor = SetupLook.PageBack;
+        DoubleBuffered = true;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+            ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(BackColor);
+        float k = SetupLook.Ui;
+        var r = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
+        using (GraphicsPath path = SetupLook.Round(r, radius * k))
+        {
+            using (var b = new SolidBrush(Color.White)) g.FillPath(b, path);
+            using (var p = new Pen(SetupLook.CardLine, Math.Max(1f, k))) g.DrawPath(p, path);
+        }
+    }
+}
+
+sealed class UiBadge : Control
+{
+    internal UiBadge()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+            ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        BackColor = SetupLook.PageBack;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(BackColor);
+        float k = Height / 48f;
+        var r = new RectangleF(2f * k, 2f * k, 44f * k, 44f * k);
+        using (var b = new SolidBrush(SetupLook.Good)) g.FillEllipse(b, r);
+        using (var pen = new Pen(Color.White, Math.Max(2.4f, 3.2f * k)))
+        {
+            pen.StartCap = LineCap.Round; pen.EndCap = LineCap.Round; pen.LineJoin = LineJoin.Round;
+            g.DrawLines(pen, new PointF[]
+            {
+                new PointF(14.5f * k, 24.5f * k),
+                new PointF(21f * k, 31f * k),
+                new PointF(34f * k, 17f * k)
+            });
+        }
+    }
+}
+
 class SetupForm : Form
 {
     static float Ui = 1f;
+    const int LogicalW = 560, LogicalH = 366;
 
-    [DllImport("user32.dll")]
-    static extern int GetDpiForSystem();
-
-    static readonly Color PageBack = Color.White;
-    static readonly Color Ink = Color.FromArgb(30, 30, 30);
-    static readonly Color InkSoft = Color.FromArgb(74, 74, 74);
-    static readonly Color Muted = Color.FromArgb(118, 118, 118);
-    static readonly Color Line = Color.FromArgb(226, 226, 226);
-    static readonly Color Good = Color.FromArgb(16, 124, 65);
+    [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern int GetDpiForSystem();
 
     static float DetectScale()
     {
-        try
-        {
-            int dpi = GetDpiForSystem();
-            if (dpi >= 96) return Math.Max(1f, dpi / 96f);
-        }
-        catch { }
-        try
-        {
-            using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) return Math.Max(1f, g.DpiX / 96f);
-        }
-        catch { }
+        try { int dpi = GetDpiForSystem(); if (dpi >= 96) return Math.Max(1f, dpi / 96f); } catch { }
+        try { using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) return Math.Max(1f, g.DpiX / 96f); } catch { }
         return 1f;
     }
 
-    static int W(int v) { return (int)Math.Round(v * Ui); }
-    static Rectangle R(int x, int y, int w, int h) { return new Rectangle(W(x), W(y), W(w), W(h)); }
-    static Size Sz(int w, int h) { return new Size(W(w), W(h)); }
-
-    static readonly string[] StepNames = new string[] { "欢迎", "许可协议", "安装位置", "完成" };
-
-    readonly TextBox PathBox;
-    readonly CheckBox DesktopBox;
-    readonly CheckBox StartMenuBox;
-    readonly CheckBox LaunchBox;
-    readonly CheckBox AgreeBox;
-    readonly Label FreeSpaceLabel;
-    readonly Label ExistingLabel;
-    readonly Label DonePathLabel;
-    readonly Label FootLabel;
-    readonly Label StepLabel;
-    readonly Panel[] Pages;
-    readonly Button BackButton;
-    readonly Button NextButton;
-    readonly Button CancelBtn;
-    readonly ProgressBar Bar;
-    readonly Label StatusLabel;
-    readonly Label ProgressTitle;
-    int page;
-    bool installing;
-    internal int ExitCode;
-
-    internal SetupForm()
+    float WindowScale()
     {
-        Ui = DetectScale();
-        Text = "VineDock " + VineDockSetupVersion() + " 安装";
-        ClientSize = Sz(640, 480);
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        StartPosition = FormStartPosition.CenterScreen;
-        MaximizeBox = false;
-        MinimizeBox = false;
-        BackColor = PageBack;
-        Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Regular);
-        AutoScaleMode = AutoScaleMode.None;
-        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+        try { uint dpi = GetDpiForWindow(Handle); if (dpi >= 96) return Math.Max(1f, dpi / 96f); } catch { }
+        return DetectScale();
+    }
 
-        var header = new Panel { Bounds = R(0, 0, 640, 64), BackColor = PageBack };
-        Controls.Add(header);
+    static float FitScale(float desired, Screen screen)
+    {
         try
         {
-            var pic = new PictureBox
-            {
-                Image = Icon.ExtractAssociatedIcon(Application.ExecutablePath).ToBitmap(),
-                Bounds = R(24, 16, 32, 32),
-                SizeMode = PictureBoxSizeMode.StretchImage,
-                BackColor = Color.Transparent
-            };
-            header.Controls.Add(pic);
+            Rectangle wa = screen.WorkingArea;
+            float fit = Math.Min((wa.Width - 24f) / LogicalW, (wa.Height - 24f) / LogicalH);
+            if (fit >= 0.85f && fit < desired) return fit;
         }
         catch { }
-        header.Controls.Add(new Label
-        {
-            Text = "VineDock 安装",
-            ForeColor = Ink,
-            Font = new Font("Microsoft YaHei UI", 13f, FontStyle.Bold),
-            Bounds = R(68, 10, 320, 24),
-            TextAlign = ContentAlignment.MiddleLeft
-        });
-        header.Controls.Add(new Label
-        {
-            Text = "版本 " + VineDockSetupVersion() + "  ·  macOS 风格桌面增强",
-            ForeColor = Muted,
-            Font = new Font("Microsoft YaHei UI", 8.5f),
-            Bounds = R(70, 32, 400, 20),
-            TextAlign = ContentAlignment.MiddleLeft
-        });
-        StepLabel = new Label
-        {
-            ForeColor = Muted,
-            Font = new Font("Microsoft YaHei UI", 8.5f),
-            Bounds = R(380, 20, 236, 24),
-            TextAlign = ContentAlignment.MiddleRight
-        };
-        header.Controls.Add(StepLabel);
-        header.Paint += delegate(object s, PaintEventArgs e)
-        {
-            using (var pen = new Pen(Line)) e.Graphics.DrawLine(pen, 0, W(63), W(640), W(63));
-        };
-
-        var content = new Panel { Bounds = R(0, 64, 640, 342), BackColor = PageBack };
-        Controls.Add(content);
-
-        // ---- 0 欢迎 ----
-        var welcome = NewPage();
-        welcome.Controls.Add(PageTitle("欢迎使用 VineDock 安装向导"));
-        welcome.Controls.Add(Paragraph(
-            "这个向导会把 VineDock 安装到你的电脑上：macOS 风格的程序坞、顶部菜单栏、启动台、控制中心、灵动岛，以及桌面小组件。",
-            24, 58, 592, 46));
-        welcome.Controls.Add(Paragraph("安装过程分为三步：阅读许可协议 → 选择安装位置 → 写入文件并创建快捷方式。", 24, 112, 592, 24));
-        welcome.Controls.Add(Bullet("默认安装到 D:\\VineDock，也可以改到任意可写文件夹。", 24, 150));
-        welcome.Controls.Add(Bullet("升级安装会保留 %APPDATA%\\VineDock 里的个人设置、主题和小组件布局。", 24, 178));
-        welcome.Controls.Add(Bullet("整个安装过程不需要管理员权限。", 24, 206));
-        content.Controls.Add(welcome);
-
-        // ---- 1 许可协议 ----
-        var license = NewPage();
-        license.Controls.Add(PageTitle("许可协议"));
-        var terms = new TextBox
-        {
-            Bounds = R(24, 54, 592, 178),
-            Multiline = true,
-            ReadOnly = true,
-            ScrollBars = ScrollBars.Vertical,
-            BackColor = Color.White,
-            BorderStyle = BorderStyle.FixedSingle,
-            Font = new Font("Microsoft YaHei UI", 8.5f),
-            Text = LicenseText()
-        };
-        license.Controls.Add(terms);
-        AgreeBox = new CheckBox
-        {
-            Text = "我已阅读并接受上述许可协议",
-            Bounds = R(24, 242, 420, 24),
-            ForeColor = Ink,
-            Font = new Font("Microsoft YaHei UI", 9f)
-        };
-        AgreeBox.CheckedChanged += delegate
-        {
-            if (page == 1) NextButton.Enabled = AgreeBox.Checked;
-        };
-        license.Controls.Add(AgreeBox);
-        license.Controls.Add(new Label
-        {
-            Text = "接受协议后才能继续安装。",
-            Bounds = R(24, 272, 592, 20),
-            ForeColor = Muted,
-            Font = new Font("Microsoft YaHei UI", 8.5f)
-        });
-        content.Controls.Add(license);
-
-        // ---- 2 安装位置 ----
-        var options = NewPage();
-        options.Controls.Add(PageTitle("选择安装位置"));
-        options.Controls.Add(new Label
-        {
-            Text = "安装到：",
-            Bounds = R(24, 58, 80, 22),
-            ForeColor = InkSoft
-        });
-        PathBox = new TextBox
-        {
-            Bounds = R(24, 84, 476, 28),
-            Text = VineDockSetupDefaultDir(),
-            Font = new Font("Microsoft YaHei UI", 9.5f),
-            BorderStyle = BorderStyle.FixedSingle
-        };
-        PathBox.TextChanged += delegate { UpdateFreeSpace(); };
-        options.Controls.Add(PathBox);
-
-        var browse = MakeButton("浏览…", false);
-        browse.Bounds = R(510, 82, 106, 32);
-        browse.Click += OnBrowse;
-        options.Controls.Add(browse);
-
-        FreeSpaceLabel = new Label
-        {
-            Bounds = R(24, 120, 592, 20),
-            ForeColor = Muted,
-            Font = new Font("Microsoft YaHei UI", 8.5f)
-        };
-        options.Controls.Add(FreeSpaceLabel);
-
-        options.Controls.Add(new Label
-        {
-            Text = "附加任务",
-            Bounds = R(24, 156, 200, 22),
-            ForeColor = Ink,
-            Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold)
-        });
-
-        DesktopBox = new CheckBox
-        {
-            Text = "创建桌面快捷方式",
-            Bounds = R(40, 186, 260, 24),
-            Checked = true,
-            ForeColor = Ink
-        };
-        options.Controls.Add(DesktopBox);
-
-        StartMenuBox = new CheckBox
-        {
-            Text = "创建开始菜单快捷方式（含卸载入口）",
-            Bounds = R(40, 214, 360, 24),
-            Checked = true,
-            ForeColor = Ink
-        };
-        options.Controls.Add(StartMenuBox);
-
-        ExistingLabel = new Label
-        {
-            Bounds = R(24, 250, 592, 20),
-            ForeColor = InkSoft,
-            Font = new Font("Microsoft YaHei UI", 8.5f)
-        };
-        options.Controls.Add(ExistingLabel);
-        content.Controls.Add(options);
-
-        // ---- 3 正在安装 ----
-        var progress = NewPage();
-        ProgressTitle = PageTitle("正在安装 VineDock");
-        progress.Controls.Add(ProgressTitle);
-        StatusLabel = new Label
-        {
-            Text = "正在准备安装…",
-            Bounds = R(24, 66, 592, 24),
-            ForeColor = Ink
-        };
-        progress.Controls.Add(StatusLabel);
-        Bar = new ProgressBar
-        {
-            Bounds = R(24, 100, 592, 16),
-            Style = ProgressBarStyle.Marquee,
-            MarqueeAnimationSpeed = 28
-        };
-        progress.Controls.Add(Bar);
-        progress.Controls.Add(new Label
-        {
-            Text = "安装程序会先关闭正在运行的 VineDock，再写入程序文件。个人设置不会被覆盖。",
-            Bounds = R(24, 130, 592, 22),
-            ForeColor = Muted,
-            Font = new Font("Microsoft YaHei UI", 8.5f)
-        });
-        content.Controls.Add(progress);
-
-        // ---- 4 完成 ----
-        var done = NewPage();
-        var badge = new Panel { Bounds = R(24, 24, 48, 48), BackColor = PageBack };
-        badge.Paint += delegate(object s, PaintEventArgs e)
-        {
-            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            using (var brush = new SolidBrush(Good)) e.Graphics.FillEllipse(brush, 0, 0, W(48), W(48));
-            using (var pen = new Pen(Color.White, Math.Max(2f, W(3))))
-            {
-                pen.StartCap = System.Drawing.Drawing2D.LineCap.Round;
-                pen.EndCap = System.Drawing.Drawing2D.LineCap.Round;
-                e.Graphics.DrawLines(pen, new Point[]
-                {
-                    new Point(W(13), W(25)),
-                    new Point(W(21), W(33)),
-                    new Point(W(35), W(16))
-                });
-            }
-        };
-        done.Controls.Add(badge);
-        done.Controls.Add(new Label
-        {
-            Text = "安装完成",
-            Bounds = R(84, 26, 480, 30),
-            ForeColor = Ink,
-            Font = new Font("Microsoft YaHei UI", 13f, FontStyle.Bold),
-            TextAlign = ContentAlignment.MiddleLeft
-        });
-        DonePathLabel = new Label
-        {
-            Bounds = R(86, 58, 500, 22),
-            ForeColor = InkSoft,
-            Font = new Font("Microsoft YaHei UI", 9f),
-            TextAlign = ContentAlignment.MiddleLeft
-        };
-        done.Controls.Add(DonePathLabel);
-        done.Controls.Add(new Label
-        {
-            Text = "程序坞会出现在屏幕底部，顶部菜单栏不可见时移动鼠标到屏幕最上方即可呼出。",
-            Bounds = R(24, 108, 592, 40),
-            ForeColor = InkSoft
-        });
-        LaunchBox = new CheckBox
-        {
-            Text = "立即启动 VineDock",
-            Bounds = R(26, 160, 300, 24),
-            Checked = true,
-            ForeColor = Ink
-        };
-        done.Controls.Add(LaunchBox);
-        done.Controls.Add(new Label
-        {
-            Text = "以后可以从桌面快捷方式或开始菜单再次启动。",
-            Bounds = R(24, 192, 592, 20),
-            ForeColor = Muted,
-            Font = new Font("Microsoft YaHei UI", 8.5f)
-        });
-        content.Controls.Add(done);
-
-        Pages = new Panel[] { welcome, license, options, progress, done };
-
-        var footer = new Panel { Bounds = R(0, 406, 640, 74), BackColor = PageBack };
-        Controls.Add(footer);
-        footer.Paint += delegate(object s, PaintEventArgs e)
-        {
-            using (var pen = new Pen(Line)) e.Graphics.DrawLine(pen, 0, 0, W(640), 0);
-        };
-
-        FootLabel = new Label
-        {
-            Bounds = R(24, 52, 420, 18),
-            ForeColor = Muted,
-            Font = new Font("Microsoft YaHei UI", 8f)
-        };
-        footer.Controls.Add(FootLabel);
-
-        CancelBtn = MakeButton("取消", false);
-        CancelBtn.Bounds = R(24, 18, 92, 30);
-        CancelBtn.Click += delegate { if (!installing) Close(); };
-        footer.Controls.Add(CancelBtn);
-
-        BackButton = MakeButton("上一步", false);
-        BackButton.Bounds = R(424, 18, 96, 30);
-        BackButton.Click += OnBack;
-        footer.Controls.Add(BackButton);
-
-        NextButton = MakeButton("下一步", true);
-        NextButton.Bounds = R(528, 18, 88, 30);
-        NextButton.Click += OnNext;
-        footer.Controls.Add(NextButton);
-
-        FormClosing += delegate(object s, FormClosingEventArgs e) { if (installing && e.CloseReason == CloseReason.UserClosing) e.Cancel = true; };
-
-        UpdateFreeSpace();
-        AcceptButton = NextButton;
-        CancelButton = CancelBtn;
-        ShowPage(0);
+        return desired;
     }
 
-        internal const string DaozaiLicense = @"MIT License
+    int W(float v) { return (int)Math.Round(v * Ui); }
+    Rectangle R(float x, float y, float w, float h) { return new Rectangle(W(x), W(y), W(w), W(h)); }
 
-Copyright (c) 2026 小唐的Token and Daozai contributors
+    readonly List<Font> fonts = new List<Font>();
+    readonly Panel content, footer;
+    readonly Label welcomeTitle, welcomeSub, infoLine1, infoLine2;
+    readonly UiCard infoCard;
+    readonly Label licenseTitle;
+    readonly UiCard termsPanel;
+    readonly TextBox termsBox;
+    readonly UiCheckBox agreeBox;
+    readonly Label optionsTitle, pathLabel, metaLabel, existingLabel, optionsSection;
+    readonly UiCard pathPanel;
+    readonly TextBox pathBox;
+    readonly UiButton browseButton;
+    readonly UiCheckBox desktopBox, startMenuBox;
+    readonly Label progressTitle, statusLabel, progressHint;
+    readonly UiProgress progressBar;
+    readonly UiBadge doneBadge;
+    readonly Label doneTitle, donePathLabel, doneInfo;
+    readonly UiCheckBox launchBox;
+    readonly UiButton backButton, nextButton, cancelButton;
+    readonly Panel[] pages;
+    readonly float forcedScale;
+    int page;
+    bool installing;
+    int statusCount;
+    internal int ExitCode;
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the ""Software""), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED ""AS IS"", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.";
-    static string LicenseText()
+    static Label LabelOf(string text, Color color)
     {
-        string line = "\r\n";
-        return
-            "VineDock 最终用户许可协议" + line + line +
-            "1. 授权范围" + line +
-            "本程序可免费安装并用于个人或商业电脑，安装数量不限。你可以把安装包原样转交给他人。" + line + line +
-            "2. 允许与不允许" + line +
-            "允许：原样分发安装包、在自有电脑上安装使用、备份安装包。" + line +
-            "不允许：反编译、修改后以自有名义发布、把本程序或其组件单独出售、移除版权标识后二次发行。" + line + line +
-            "3. 第三方组件" + line +
-            "程序内包含的第三方库与字体遵循各自的许可。网易云播放事件适配参考岛仔 0.6.77，相关代码适用以下许可。" + line + line + DaozaiLicense + line + line +
-            "4. 数据与隐私" + line +
-            "程序在本地读写 %APPDATA%\\VineDock 下的配置文件（程序坞条目、小组件布局、主题、日志）。音乐组件从本机读取当前播放器的播放事件。获取歌词与封面时会向音乐服务请求歌曲 ID 或曲目信息，不上传播放器日志。" + line + line +
-            "5. 免责声明" + line +
-            "本程序按“现状”提供。作者不对因使用本程序造成的任何直接或间接损失承担责任。使用前请自行备份重要数据。" + line + line +
-            "6. 协议变更" + line +
-            "后续版本可能更新本协议，更新后的协议随新版本安装包一同提供。" + line + line +
-            "点击“我已阅读并接受上述许可协议”即表示你同意以上条款。";
-    }
-
-    static string VineDockSetupVersion() { return VineDockSetup.Version; }
-    static string VineDockSetupDefaultDir() { return VineDockSetupDefaultDirInternal(); }
-
-    static string VineDockSetupDefaultDirInternal()
-    {
-        return VineDockSetup.DefaultInstallDir();
-    }
-
-    static string VineDockSetupExistingDir()
-    {
-        foreach (RegistryKey root in new[] { Registry.CurrentUser, Registry.LocalMachine })
+        return new Label
         {
-            try
-            {
-                using (RegistryKey k = root.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\VineDock"))
-                {
-                    string s = k == null ? null : k.GetValue("InstallLocation") as string;
-                    if (!string.IsNullOrEmpty(s) && File.Exists(Path.Combine(s, "VineDock.exe"))) return s;
-                }
-            }
-            catch { }
-        }
-        string legacy = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VineDock", "bin");
-        if (File.Exists(Path.Combine(legacy, "VineDock.exe"))) return legacy;
-        return null;
+            Text = text,
+            AutoSize = false,
+            ForeColor = color,
+            BackColor = SetupLook.PageBack,
+            TextAlign = ContentAlignment.MiddleLeft,
+            UseMnemonic = false
+        };
     }
 
     static Panel NewPage()
     {
-        return new Panel
-        {
-            Bounds = R(0, 0, 640, 342),
-            BackColor = PageBack,
-            Visible = false
-        };
+        return new Panel { BackColor = SetupLook.PageBack, Visible = false };
     }
 
-    static Label PageTitle(string text)
+    internal SetupForm() : this(0f) { }
+
+    internal SetupForm(float forcedScale)
     {
-        return new Label
+        this.forcedScale = forcedScale;
+        Ui = forcedScale > 0f ? forcedScale : DetectScale();
+        SetupLook.Ui = Ui;
+        Text = "VineDock " + VineDockSetupVersion() + " 安装";
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        StartPosition = FormStartPosition.CenterScreen;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        BackColor = SetupLook.PageBack;
+        AutoScaleMode = AutoScaleMode.None;
+        DoubleBuffered = true;
+        KeyPreview = true;
+        AccessibleName = "VineDock 安装";
+        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+
+        content = new Panel { BackColor = SetupLook.PageBack };
+        Controls.Add(content);
+
+        // ---- 欢迎 ----
+        welcomeTitle = LabelOf("欢迎使用 VineDock", SetupLook.Ink);
+        welcomeSub = LabelOf("程序坞、菜单栏、灵动岛与桌面小组件", SetupLook.Muted);
+        infoCard = new UiCard(14f);
+        infoLine1 = LabelOf("无需管理员权限，默认安装到 D:\\VineDock", SetupLook.InkSoft);
+        infoLine1.BackColor = Color.White;
+        infoLine2 = LabelOf("升级安装会保留个人设置与桌面布局", SetupLook.InkSoft);
+        infoLine2.BackColor = Color.White;
+        infoCard.Controls.Add(infoLine1);
+        infoCard.Controls.Add(infoLine2);
+        var welcome = NewPage();
+        welcome.Controls.Add(welcomeTitle);
+        welcome.Controls.Add(welcomeSub);
+        welcome.Controls.Add(infoCard);
+        content.Controls.Add(welcome);
+
+        // ---- 许可协议 ----
+        licenseTitle = LabelOf("许可协议", SetupLook.Ink);
+        termsPanel = new UiCard(12f);
+        termsBox = new TextBox
         {
-            Text = text,
-            Bounds = R(24, 18, 592, 30),
-            ForeColor = Ink,
-            Font = new Font("Microsoft YaHei UI", 12.5f, FontStyle.Bold),
-            TextAlign = ContentAlignment.MiddleLeft
+            Multiline = true,
+            ReadOnly = true,
+            ScrollBars = ScrollBars.Vertical,
+            BorderStyle = BorderStyle.None,
+            BackColor = Color.White,
+            ForeColor = SetupLook.InkSoft,
+            WordWrap = true,
+            ShortcutsEnabled = true,
+            Text = LicenseText()
         };
+        termsPanel.Controls.Add(termsBox);
+        agreeBox = new UiCheckBox("我已阅读并同意《VineDock 最终用户许可协议》");
+        agreeBox.Checked = true;
+        agreeBox.CheckedChanged += delegate { if (page == 1) nextButton.Enabled = agreeBox.Checked; };
+        var license = NewPage();
+        license.Controls.Add(licenseTitle);
+        license.Controls.Add(termsPanel);
+        license.Controls.Add(agreeBox);
+        content.Controls.Add(license);
+
+        // ---- 安装位置 ----
+        optionsTitle = LabelOf("选择安装位置", SetupLook.Ink);
+        pathLabel = LabelOf("安装到", SetupLook.Muted);
+        pathPanel = new UiCard(10f);
+        pathBox = new TextBox
+        {
+            BorderStyle = BorderStyle.None,
+            BackColor = Color.White,
+            ForeColor = SetupLook.Ink,
+            AutoSize = false,
+            Text = VineDockSetupDefaultDir()
+        };
+        pathBox.TextChanged += delegate { UpdateFreeSpace(); };
+        pathPanel.Controls.Add(pathBox);
+        browseButton = new UiButton("浏览…", false);
+        browseButton.Click += OnBrowse;
+        metaLabel = LabelOf("", SetupLook.Muted);
+        existingLabel = LabelOf("", SetupLook.Muted);
+        optionsSection = LabelOf("安装选项", SetupLook.Ink);
+        desktopBox = new UiCheckBox("创建桌面快捷方式");
+        desktopBox.Checked = true;
+        startMenuBox = new UiCheckBox("创建开始菜单快捷方式（含卸载入口）");
+        startMenuBox.Checked = true;
+        var options = NewPage();
+        options.Controls.Add(optionsTitle);
+        options.Controls.Add(pathLabel);
+        options.Controls.Add(pathPanel);
+        options.Controls.Add(browseButton);
+        options.Controls.Add(metaLabel);
+        options.Controls.Add(existingLabel);
+        options.Controls.Add(optionsSection);
+        options.Controls.Add(desktopBox);
+        options.Controls.Add(startMenuBox);
+        content.Controls.Add(options);
+
+        // ---- 正在安装 ----
+        progressTitle = LabelOf("正在安装", SetupLook.Ink);
+        statusLabel = LabelOf("正在准备安装…", SetupLook.Ink);
+        progressBar = new UiProgress();
+        progressHint = LabelOf("安装过程中会短暂关闭正在运行的 VineDock。", SetupLook.Muted);
+        var progress = NewPage();
+        progress.Controls.Add(progressTitle);
+        progress.Controls.Add(statusLabel);
+        progress.Controls.Add(progressBar);
+        progress.Controls.Add(progressHint);
+        content.Controls.Add(progress);
+
+        // ---- 完成 ----
+        doneBadge = new UiBadge();
+        doneTitle = LabelOf("安装完成", SetupLook.Ink);
+        donePathLabel = LabelOf("", SetupLook.Muted);
+        doneInfo = LabelOf("程序坞已就绪，可从桌面或开始菜单再次启动。", SetupLook.InkSoft);
+        launchBox = new UiCheckBox("立即启动 VineDock");
+        launchBox.Checked = true;
+        var done = NewPage();
+        done.Controls.Add(doneBadge);
+        done.Controls.Add(doneTitle);
+        done.Controls.Add(donePathLabel);
+        done.Controls.Add(doneInfo);
+        done.Controls.Add(launchBox);
+        content.Controls.Add(done);
+
+        pages = new Panel[] { welcome, license, options, progress, done };
+
+        // ---- 底部按钮栏 ----
+        footer = new Panel { BackColor = SetupLook.PageBack };
+        footer.Paint += delegate(object s, PaintEventArgs e)
+        {
+            using (var pen = new Pen(SetupLook.Line, 1f)) e.Graphics.DrawLine(pen, 0, 0, Width, 0);
+        };
+        Controls.Add(footer);
+
+        cancelButton = new UiButton("取消", false);
+        cancelButton.Click += delegate { if (!installing) Close(); };
+        backButton = new UiButton("上一步", false);
+        backButton.Click += OnBack;
+        nextButton = new UiButton("下一步", true);
+        nextButton.Click += OnNext;
+        footer.Controls.Add(cancelButton);
+        footer.Controls.Add(backButton);
+        footer.Controls.Add(nextButton);
+
+        termsBox.TabIndex = 0;
+        agreeBox.TabIndex = 1;
+        pathBox.TabIndex = 2;
+        browseButton.TabIndex = 3;
+        desktopBox.TabIndex = 4;
+        startMenuBox.TabIndex = 5;
+        cancelButton.TabIndex = 6;
+        backButton.TabIndex = 7;
+        nextButton.TabIndex = 8;
+
+        FormClosing += delegate(object s, FormClosingEventArgs e)
+        {
+            if (installing && e.CloseReason == CloseReason.UserClosing) e.Cancel = true;
+        };
+
+        AcceptButton = nextButton;
+        CancelButton = cancelButton;
+        UpdateFreeSpace();
+        ApplyLayout();
+        ShowPage(0);
     }
 
-    static Label Paragraph(string text, int x, int y, int w, int h)
+    void SetFont(Control c, float px, FontStyle style)
     {
-        return new Label
-        {
-            Text = text,
-            Bounds = R(x, y, w, h),
-            ForeColor = InkSoft,
-            Font = new Font("Microsoft YaHei UI", 9.5f),
-            TextAlign = ContentAlignment.TopLeft
-        };
+        Font f = SetupLook.Font(px, style);
+        c.Font = f;
+        fonts.Add(f);
     }
 
-    static Label Bullet(string text, int x, int y)
+    void ApplyLayout()
     {
-        return new Label
+        SuspendLayout();
+        List<Font> old = new List<Font>(fonts);
+        fonts.Clear();
+        try
         {
-            Text = "·  " + text,
-            Bounds = R(x, y, 592, 22),
-            ForeColor = InkSoft,
-            Font = new Font("Microsoft YaHei UI", 9f)
-        };
-    }
+            ClientSize = new Size(W(LogicalW), W(LogicalH));
+            MinimumSize = Size.Empty;
+            MaximumSize = Size.Empty;
 
-    static Button MakeButton(string text, bool primary)
-    {
-        var b = new Button
-        {
-            Text = text,
-            FlatStyle = FlatStyle.System,
-            Font = new Font("Microsoft YaHei UI", 9f),
-            Cursor = Cursors.Hand,
-            UseVisualStyleBackColor = true
-        };
-        return b;
-    }
-
-    internal static void SnapAll(string dir)
-    {
-        Directory.CreateDirectory(dir);
-        using (var f = new SetupForm())
-        {
-            f.ShowInTaskbar = false;
-            f.StartPosition = FormStartPosition.Manual;
-            f.Location = new Point(-4000, -4000);
-            f.Show();
-            for (int i = 0; i < 5; i++)
+            content.Bounds = R(0, 0, 560, 300);
+            for (int i = 0; i < pages.Length; i++)
             {
-                f.ShowPage(i);
-                Application.DoEvents();
-                using (var bmp = new Bitmap(f.Width, f.Height))
-                {
-                    f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
-                    bmp.Save(Path.Combine(dir, "setup-" + i + ".png"), System.Drawing.Imaging.ImageFormat.Png);
-                }
+                pages[i].Bounds = R(0, 0, 560, 300);
+                pages[i].BackColor = SetupLook.PageBack;
             }
-            f.Close();
+
+            // 欢迎
+            SetFont(welcomeTitle, 24f, FontStyle.Bold);
+            welcomeTitle.Bounds = R(28, 26, 480, 36);
+            SetFont(welcomeSub, 13f, FontStyle.Regular);
+            welcomeSub.Bounds = R(30, 66, 480, 20);
+            infoCard.Bounds = R(28, 126, 504, 104);
+            SetFont(infoLine1, 13f, FontStyle.Regular);
+            infoLine1.Bounds = R(40, 24, 448, 24);
+            SetFont(infoLine2, 13f, FontStyle.Regular);
+            infoLine2.Bounds = R(40, 60, 448, 24);
+
+            // 许可协议
+            SetFont(licenseTitle, 20f, FontStyle.Bold);
+            licenseTitle.Bounds = R(28, 24, 320, 30);
+            termsPanel.Bounds = R(28, 64, 504, 184);
+            SetFont(termsBox, 12f, FontStyle.Regular);
+            termsBox.Bounds = R(14, 12, 476, 160);
+            SetFont(agreeBox, 13f, FontStyle.Regular);
+            agreeBox.Bounds = R(28, 260, 504, 24);
+
+            // 安装位置
+            SetFont(optionsTitle, 20f, FontStyle.Bold);
+            optionsTitle.Bounds = R(28, 24, 320, 30);
+            SetFont(pathLabel, 12f, FontStyle.Regular);
+            pathLabel.Bounds = R(28, 66, 160, 18);
+            pathPanel.Bounds = R(28, 88, 380, 34);
+            SetFont(pathBox, 13f, FontStyle.Regular);
+            pathBox.Bounds = R(12, 7, 356, 20);
+            browseButton.Bounds = R(420, 88, 112, 34);
+            SetFont(metaLabel, 12f, FontStyle.Regular);
+            metaLabel.Bounds = R(28, 130, 504, 18);
+            SetFont(existingLabel, 12f, FontStyle.Regular);
+            existingLabel.Bounds = R(28, 154, 504, 18);
+            SetFont(optionsSection, 13f, FontStyle.Bold);
+            optionsSection.Bounds = R(28, 188, 220, 20);
+            SetFont(desktopBox, 13f, FontStyle.Regular);
+            desktopBox.Bounds = R(28, 216, 320, 24);
+            SetFont(startMenuBox, 13f, FontStyle.Regular);
+            startMenuBox.Bounds = R(28, 246, 440, 24);
+
+            // 正在安装
+            SetFont(progressTitle, 20f, FontStyle.Bold);
+            progressTitle.Bounds = R(28, 24, 320, 30);
+            SetFont(statusLabel, 13f, FontStyle.Regular);
+            statusLabel.Bounds = R(28, 76, 504, 22);
+            progressBar.Bounds = R(28, 112, 504, 8);
+            SetFont(progressHint, 12f, FontStyle.Regular);
+            progressHint.Bounds = R(28, 136, 504, 18);
+
+            // 完成
+            doneBadge.Bounds = R(28, 36, 52, 52);
+            SetFont(doneTitle, 24f, FontStyle.Bold);
+            doneTitle.Bounds = R(94, 35, 380, 34);
+            SetFont(donePathLabel, 12f, FontStyle.Regular);
+            donePathLabel.Bounds = R(96, 72, 420, 18);
+            SetFont(doneInfo, 13f, FontStyle.Regular);
+            doneInfo.Bounds = R(28, 120, 504, 20);
+            SetFont(launchBox, 13f, FontStyle.Regular);
+            launchBox.Bounds = R(28, 160, 320, 24);
+
+            // 底部
+            footer.Bounds = R(0, 300, 560, 66);
+            cancelButton.Bounds = R(28, 15, 84, 36);
+            backButton.Bounds = R(324, 15, 92, 36);
+            nextButton.Bounds = R(428, 15, 104, 36);
+        }
+        finally
+        {
+            ResumeLayout(true);
+            foreach (Font f in old) { try { f.Dispose(); } catch { } }
+        }
+        Invalidate(true);
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        if (forcedScale > 0f) return;
+        float desired = WindowScale();
+        float fitted = FitScale(desired, Screen.PrimaryScreen);
+        if (Math.Abs(fitted - Ui) > 0.005f)
+        {
+            Ui = fitted;
+            SetupLook.Ui = Ui;
+            ApplyLayout();
         }
     }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        if (forcedScale > 0f) return;
+        float desired = Math.Max(1f, e.DeviceDpiNew / 96f);
+        Screen screen = null;
+        try { screen = Screen.FromControl(this); } catch { }
+        Ui = screen != null ? FitScale(desired, screen) : desired;
+        SetupLook.Ui = Ui;
+        ApplyLayout();
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        foreach (Font f in fonts) { try { f.Dispose(); } catch { } }
+        fonts.Clear();
+        base.OnFormClosed(e);
+    }
+
     void ShowPage(int index)
     {
         page = index;
-        for (int i = 0; i < Pages.Length; i++) Pages[i].Visible = i == index;
+        for (int i = 0; i < pages.Length; i++) pages[i].Visible = i == index;
         bool running = index == 3;
-        BackButton.Visible = index == 1 || index == 2;
-        BackButton.Enabled = !running;
-        CancelBtn.Visible = index != 3 && index != 4;
-        CancelBtn.Enabled = !running;
-        NextButton.Text = index == 3 ? "安装中…" : index == 4 ? "完成" : index == 2 ? "安装" : "下一步";
-        NextButton.Enabled = !running && !(index == 1 && !AgreeBox.Checked);
-        int stepNo = index == 4 ? 4 : index == 3 ? 3 : index + 1;
-        string stepName = index == 4 ? "完成" : index == 3 ? "正在安装" : StepNames[index];
-        StepLabel.Text = "步骤 " + stepNo + " / 4 · " + stepName;
-        try { FootLabel.Text = "安装到 " + Path.GetFullPath(PathBox.Text.Trim()) + "   ·   " + VineDockSetupVersion(); } catch { FootLabel.Text = VineDockSetupVersion(); }
-        StepLabel.Invalidate();
+        cancelButton.Visible = index <= 2;
+        backButton.Visible = index == 1 || index == 2;
+        backButton.Enabled = !running;
+        nextButton.Visible = !running;
+        nextButton.Text = index == 4 ? "完成" : index == 2 ? "安装" : "下一步";
+        nextButton.Enabled = index != 1 || agreeBox.Checked;
+        if (running) ActiveControl = null;
+        else ActiveControl = nextButton;
     }
 
     void OnBack(object sender, EventArgs e)
@@ -1350,10 +1430,10 @@ SOFTWARE.";
         {
             dlg.Description = "选择 VineDock 安装文件夹";
             dlg.ShowNewFolderButton = true;
-            try { dlg.SelectedPath = PathBox.Text; } catch { }
+            try { dlg.SelectedPath = pathBox.Text; } catch { }
             if (dlg.ShowDialog(this) == DialogResult.OK)
             {
-                PathBox.Text = dlg.SelectedPath;
+                pathBox.Text = dlg.SelectedPath;
                 UpdateFreeSpace();
             }
         }
@@ -1363,23 +1443,22 @@ SOFTWARE.";
     {
         try
         {
-            string root = Path.GetPathRoot(Path.GetFullPath(PathBox.Text));
+            string root = Path.GetPathRoot(Path.GetFullPath(pathBox.Text));
             var di = new DriveInfo(root);
-            FreeSpaceLabel.Text = "当前用户安装，无需管理员权限   ·   磁盘可用 " + FormatSize(di.AvailableFreeSpace);
+            metaLabel.Text = "可用空间 " + FormatSize(di.AvailableFreeSpace) + " · 无需管理员权限";
             string existing = VineDockSetupExistingDir();
             if (!string.IsNullOrEmpty(existing))
             {
-                bool same = string.Equals(existing.TrimEnd('\\'), PathBox.Text.Trim().TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
-                ExistingLabel.Text = same ? "检测到已安装的 VineDock，将覆盖升级，个人设置会保留。" : "检测到旧版本安装在：" + existing;
+                bool same = string.Equals(existing.TrimEnd('\\'), pathBox.Text.Trim().TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+                existingLabel.Text = same ? "检测到已安装版本，将覆盖升级并保留个人设置。" : "旧版本位于 " + existing;
             }
-            else ExistingLabel.Text = "";
+            else existingLabel.Text = "";
         }
         catch
         {
-            FreeSpaceLabel.Text = "当前用户安装，无需管理员权限";
-            ExistingLabel.Text = "";
+            metaLabel.Text = "无需管理员权限";
+            existingLabel.Text = "";
         }
-        try { FootLabel.Text = "安装到 " + Path.GetFullPath(PathBox.Text.Trim()) + "   ·   " + VineDockSetupVersion(); } catch { }
     }
 
     static string FormatSize(long bytes)
@@ -1392,7 +1471,7 @@ SOFTWARE.";
     bool ValidatePath(out string dir)
     {
         dir = null;
-        try { dir = Path.GetFullPath(PathBox.Text.Trim()).TrimEnd('\\'); }
+        try { dir = Path.GetFullPath(pathBox.Text.Trim()).TrimEnd('\\'); }
         catch { MessageBox.Show("安装路径格式不正确。", "VineDock 安装", MessageBoxButtons.OK, MessageBoxIcon.Warning); return false; }
 
         if (dir.Length <= 3)
@@ -1445,7 +1524,7 @@ SOFTWARE.";
             catch { }
         }
 
-        PathBox.Text = dir;
+        pathBox.Text = dir;
         return true;
     }
 
@@ -1455,7 +1534,7 @@ SOFTWARE.";
 
         if (page == 1)
         {
-            if (!AgreeBox.Checked) return;
+            if (!agreeBox.Checked) return;
             ShowPage(2);
             return;
         }
@@ -1466,27 +1545,32 @@ SOFTWARE.";
             if (!ValidatePath(out dir)) return;
 
             installing = true;
+            statusCount = 0;
+            progressBar.Value = 0;
+            statusLabel.Text = "正在准备安装…";
             ShowPage(3);
-            Bar.Visible = true;
             Application.DoEvents();
 
             try
             {
-                VineDockSetup.InstallFromUi(dir, DesktopBox.Checked, StartMenuBox.Checked, delegate(string s)
+                VineDockSetup.InstallFromUi(dir, desktopBox.Checked, startMenuBox.Checked, delegate(string s)
                 {
-                    StatusLabel.Text = s;
+                    statusCount++;
+                    statusLabel.Text = s;
+                    progressBar.Value = Math.Min(92, 8 + statusCount * 8);
                     Application.DoEvents();
                 });
+                progressBar.Value = 100;
+                statusLabel.Text = "正在完成安装…";
+                Application.DoEvents();
                 installing = false;
-                Bar.Visible = false;
-                DonePathLabel.Text = "已安装到 " + dir;
+                donePathLabel.Text = "已安装到 " + dir;
                 ExitCode = 0;
                 ShowPage(4);
             }
             catch (Exception ex)
             {
                 installing = false;
-                Bar.Visible = false;
                 MessageBox.Show("安装失败：\n" + ex.Message, "VineDock 安装", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 ShowPage(2);
                 ExitCode = 1;
@@ -1496,8 +1580,111 @@ SOFTWARE.";
 
         if (page == 4)
         {
-            if (LaunchBox.Checked) VineDockSetup.LaunchFromUi();
+            if (launchBox.Checked) VineDockSetup.LaunchFromUi();
             Close();
         }
+    }
+
+    internal static void SnapAll(string dir)
+    {
+        SnapAll(dir, 0f);
+    }
+
+    internal static void SnapAll(string dir, float forcedScale)
+    {
+        Directory.CreateDirectory(dir);
+        using (var f = new SetupForm(forcedScale))
+        {
+            f.ShowInTaskbar = false;
+            f.StartPosition = FormStartPosition.Manual;
+            f.Location = new Point(-4000, -4000);
+            f.Show();
+            for (int i = 0; i < 5; i++)
+            {
+                f.ShowPage(i);
+                if (i == 3)
+                {
+                    f.statusLabel.Text = "正在写入应用图标…";
+                    f.progressBar.Value = 64;
+                }
+                if (i == 4) f.donePathLabel.Text = "已安装到 D:\\VineDock";
+                Application.DoEvents();
+                using (var bmp = new Bitmap(f.Width, f.Height))
+                {
+                    f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
+                    bmp.Save(Path.Combine(dir, "setup-" + i + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+                }
+            }
+            f.Close();
+        }
+    }
+
+    internal const string DaozaiLicense = @"MIT License
+
+Copyright (c) 2026 小唐的Token and Daozai contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the ""Software""), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED ""AS IS"", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.";
+    static string LicenseText()
+    {
+        string line = "\r\n";
+        return
+            "VineDock 最终用户许可协议" + line + line +
+            "1. 授权范围" + line +
+            "本程序可免费安装并用于个人或商业电脑，安装数量不限。你可以把安装包原样转交给他人。" + line + line +
+            "2. 允许与不允许" + line +
+            "允许：原样分发安装包、在自有电脑上安装使用、备份安装包。" + line +
+            "不允许：反编译、修改后以自有名义发布、把本程序或其组件单独出售、移除版权标识后二次发行。" + line + line +
+            "3. 第三方组件" + line +
+            "程序内包含的第三方库与字体遵循各自的许可。网易云播放事件适配参考岛仔 0.6.77，相关代码适用以下许可。" + line + line + DaozaiLicense + line + line +
+            "4. 数据与隐私" + line +
+            "程序在本地读写 %APPDATA%\\VineDock 下的配置文件（程序坞条目、小组件布局、主题、日志）。音乐组件从本机读取当前播放器的播放事件。获取歌词与封面时会向音乐服务请求歌曲 ID 或曲目信息，不上传播放器日志。" + line + line +
+            "5. 免责声明" + line +
+            "本程序按“现状”提供。作者不对因使用本程序造成的任何直接或间接损失承担责任。使用前请自行备份重要数据。" + line + line +
+            "6. 协议变更" + line +
+            "后续版本可能更新本协议，更新后的协议随新版本安装包一同提供。" + line + line +
+            "点击“我已阅读并同意《VineDock 最终用户许可协议》”即表示你同意以上条款。";
+    }
+
+    static string VineDockSetupVersion() { return VineDockSetup.Version; }
+    static string VineDockSetupDefaultDir() { return VineDockSetupDefaultDirInternal(); }
+
+    static string VineDockSetupDefaultDirInternal()
+    {
+        return VineDockSetup.DefaultInstallDir();
+    }
+
+    static string VineDockSetupExistingDir()
+    {
+        foreach (RegistryKey root in new[] { Registry.CurrentUser, Registry.LocalMachine })
+        {
+            try
+            {
+                using (RegistryKey k = root.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\VineDock"))
+                {
+                    string s = k == null ? null : k.GetValue("InstallLocation") as string;
+                    if (!string.IsNullOrEmpty(s) && File.Exists(Path.Combine(s, "VineDock.exe"))) return s;
+                }
+            }
+            catch { }
+        }
+        string legacy = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VineDock", "bin");
+        if (File.Exists(Path.Combine(legacy, "VineDock.exe"))) return legacy;
+        return null;
     }
 }

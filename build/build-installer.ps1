@@ -23,27 +23,10 @@ if (-not (Test-Path 'scratch\VineIsland.exe')) { throw '缺少 scratch\VineIslan
 
 Assert-VineVersion 'scratch\VineDock.new.exe'
 Assert-VineVersion 'scratch\VineIsland.exe'
-$iconStaging = Join-Path $project 'scratch\icon-pack'
-$iconZip = Join-Path $project 'scratch\IconPack.zip'
-if (Test-Path $iconStaging) { Remove-Item -LiteralPath $iconStaging -Recurse -Force }
-New-Item -ItemType Directory -Force (Join-Path $iconStaging 'icons'), (Join-Path $iconStaging 'icons-dark') | Out-Null
-Copy-Item -Path 'assets\icons\*.png' -Destination (Join-Path $iconStaging 'icons') -Force
-Copy-Item -Path 'assets\icons-dark\*.png' -Destination (Join-Path $iconStaging 'icons-dark') -Force
-if (Test-Path $iconZip) { Remove-Item -LiteralPath $iconZip -Force }
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-[IO.Compression.ZipFile]::CreateFromDirectory($iconStaging, $iconZip, [IO.Compression.CompressionLevel]::Optimal, $false)
-
 $mirrorRoot = Join-Path $project 'tools\MirrorDock'
-$mirrorExe = Join-Path $mirrorRoot 'mirror_dock.exe'
-if (-not (Test-Path -LiteralPath $mirrorExe)) { throw '缺少手机镜像引擎 tools\MirrorDock\mirror_dock.exe，取消打包。' }
-$mirrorStaging = Join-Path $project 'scratch\mirror-pack'
-$mirrorZip = Join-Path $project 'scratch\MirrorDockPayload.zip'
-if (Test-Path -LiteralPath $mirrorStaging) { Remove-Item -LiteralPath $mirrorStaging -Recurse -Force }
-New-Item -ItemType Directory -Force $mirrorStaging | Out-Null
-Copy-Item -Path (Join-Path $project 'tools\*') -Destination $mirrorStaging -Recurse -Force
-if (Test-Path -LiteralPath $mirrorZip) { Remove-Item -LiteralPath $mirrorZip -Force }
-[IO.Compression.ZipFile]::CreateFromDirectory($mirrorStaging, $mirrorZip, [IO.Compression.CompressionLevel]::Optimal, $false)
-$mirrorManifest = foreach($file in (Get-ChildItem -LiteralPath $mirrorRoot -Recurse -File | Sort-Object FullName)) {
+if (!(Test-Path -LiteralPath (Join-Path $mirrorRoot 'mirror_dock.exe'))) { throw '缺少手机镜像引擎，取消打包。' }
+$mirrorFiles = @(Get-ChildItem -LiteralPath $mirrorRoot -Recurse -File | Sort-Object FullName)
+$mirrorManifest = foreach($file in $mirrorFiles) {
     $rel = $file.FullName.Substring((Join-Path $project 'tools').Length + 1).Replace('\','/')
     $rel + '|' + (Get-FileHash -LiteralPath $file.FullName).Hash
 }
@@ -56,7 +39,7 @@ $setup = "scratch\VineDockSetup-$Version.exe"
 if ($LASTEXITCODE -ne 0) { throw "恢复工具编译失败" }
 Assert-VineVersion 'scratch\VineDockRecovery.exe'
 $icons = foreach($folder in 'icons','icons-dark') {
-    foreach($file in (Get-ChildItem -LiteralPath (Join-Path $iconStaging $folder) -Filter '*.png' -File)) {
+    foreach($file in (Get-ChildItem -LiteralPath (Join-Path $project "assets\$folder") -Filter '*.png' -File)) {
         $folder+'|'+$file.Name+'|'+(Get-FileHash -LiteralPath $file.FullName).Hash
     }
 }
@@ -77,32 +60,59 @@ $uninstallArgs = @(
 if ($LASTEXITCODE -ne 0) { throw "卸载程序编译失败，exit=$LASTEXITCODE" }
 
 Assert-VineVersion $uninstaller
+
+# Use a single dictionary across both executables and both icon sets.
+# Store original file bytes in the ZIP; compress the entire ZIP just once.
+$files = [ordered]@{
+    'VineDockPayload.exe' = 'scratch\VineDock.new.exe'
+    'VineIslandPayload.exe' = 'scratch\VineIsland.exe'
+    'RecoveryPayload.exe' = 'scratch\VineDockRecovery.exe'
+    'UninstallPayload.exe' = $uninstaller
+    'BrandIcon.ico' = 'assets\App\vinedock.ico'
+    'SettingsIcon.ico' = 'assets\App\settings.ico'
+    'MirrorIcon.ico' = 'assets\App\mirror.ico'
+    'AppsIcon.ico' = 'assets\App\apps.ico'
+    'DefaultDock.txt' = 'assets\defaults\dock.txt'
+    'DefaultWidgets.txt' = 'assets\defaults\widgets.txt'
+    'DefaultIconMap.txt' = 'assets\defaults\iconmap.txt'
+    'DefaultAvatar.png' = 'assets\defaults\avatar.png'
+    'DefaultLaunchpadSort.txt' = 'assets\defaults\launchpad-sort.txt'
+    'DefaultLaunchpadUsage.txt' = 'assets\defaults\launchpad-usage.txt'
+}
+foreach ($folder in 'icons','icons-dark') {
+    $pngs = @(Get-ChildItem -LiteralPath "assets\$folder" -Filter '*.png' -File | Sort-Object Name)
+    if (!$pngs.Count) { throw "图标目录为空 $folder" }
+    foreach ($png in $pngs) { $files.Add("$folder/$($png.Name)", $png.FullName) }
+}
+foreach ($file in $mirrorFiles) {
+    $files.Add($file.FullName.Substring((Join-Path $project 'tools').Length+1).Replace('\','/'), $file.FullName)
+}
+Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem
+Add-Type -Path (Join-Path $PSScriptRoot 'Pack.cs')
+$output = [IO.MemoryStream]::new()
+try {
+    $zip = [IO.Compression.ZipArchive]::new($output,[IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($name in $files.Keys) {
+            $path = (Get-Item -LiteralPath $files[$name]).FullName
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$path,$name,[IO.Compression.CompressionLevel]::NoCompression)
+        }
+    } finally { $zip.Dispose() }
+    [VinePack]::Create($output.ToArray(), (Join-Path $project 'scratch\Payload.lzms'), (Join-Path $project 'scratch\Payload.info'))
+} finally { $output.Dispose() }
+Write-Host "Packed $($files.Count) files: $((Get-Item scratch\Payload.lzms).Length) bytes"
 $setupArgs = @(
     '/define:SETUP_APP',
-    '/resource:scratch\VineDockRecovery.exe,RecoveryPayload.exe',
+    '/resource:scratch\Payload.lzms,Payload.lzms',
+    '/resource:scratch\Payload.info,Payload.info',
     '/nologo', '/target:winexe', '/codepage:65001',
     '/main:VineDockSetup', '/optimize+',
     '/win32icon:assets\App\vinedock.ico',
     '/win32manifest:src\installer\Setup.manifest',
     '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll',
     '/r:System.IO.Compression.dll', '/r:System.IO.Compression.FileSystem.dll',
-    '/resource:scratch\VineDock.new.exe,VineDockPayload.exe',
-    '/resource:scratch\VineIsland.exe,VineIslandPayload.exe',
-    "/resource:$uninstaller,UninstallPayload.exe",
-    '/resource:assets\App\settings.ico,SettingsIcon.ico',
-    '/resource:assets\defaults\dock.txt,DefaultDock.txt',
-    '/resource:assets\defaults\widgets.txt,DefaultWidgets.txt',
-    '/resource:assets\defaults\iconmap.txt,DefaultIconMap.txt',
-    '/resource:assets\defaults\avatar.png,DefaultAvatar.png',
-    '/resource:assets\defaults\launchpad-sort.txt,DefaultLaunchpadSort.txt',
-    '/resource:assets\defaults\launchpad-usage.txt,DefaultLaunchpadUsage.txt',
-    '/resource:assets\App\mirror.ico,MirrorIcon.ico',
-    '/resource:assets\App\vinedock.ico,BrandIcon.ico',
-    '/resource:assets\App\apps.ico,AppsIcon.ico',
-    "/resource:$iconZip,IconPack.zip",
-    "/resource:$mirrorZip,MirrorDockPayload.zip",
     "/out:$setup",
-    'src\VineDock\Core\AssemblyInfo.cs', 'src\installer\InstallationProcesses.cs', 'src\installer\Setup.cs'
+    'src\VineDock\Core\AssemblyInfo.cs', 'src\installer\InstallationProcesses.cs', 'src\installer\Setup.cs', 'src\installer\InstallerArchive.cs'
 )
 & $csc @setupArgs
 if ($LASTEXITCODE -ne 0) { throw "安装程序编译失败，exit=$LASTEXITCODE" }

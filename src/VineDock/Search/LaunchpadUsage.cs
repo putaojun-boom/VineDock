@@ -252,11 +252,6 @@ namespace VineDock
 			return false;
 		}
 
-		private static bool HasWindowsUse(string target, string name)
-		{
-			return WindowsUseCount(target, name) > 0;
-		}
-
 		private static long WindowsLastTicks(string target, string name)
 		{
 			BuildWindowsCounts();

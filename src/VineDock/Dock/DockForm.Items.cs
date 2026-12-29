@@ -158,8 +158,7 @@ namespace VineDock
         internal static void KeepOnTop(Form f)
         {
             if (GameMode.On || Fullscreen.Active) return;
-            ZOrder.Need(f);
-            ZOrder.Settle();
+            ZOrder.KeepOnTop(f);
         }
 
         // After sleep, unlock or a display change: re-place the dock, hide the taskbar again and redraw.
@@ -201,9 +200,7 @@ namespace VineDock
             PublishDockAnchor();
         }
 
-        // Shares the resting dock pill's top edge with the music island. Uses the dock window's
-        // real bounds and the DPI-scaled layout constants (BottomMargin/PillHeightConst), never
-        // the magnified pillRect which temporarily grows upward while the pointer hovers icons.
+        // Match the fitted resting row, even when many icons compress it on a narrow display.
         void PublishDockAnchor()
         {
             try
@@ -211,7 +208,8 @@ namespace VineDock
                 if (ShowDockOn && Visible && IsHandleCreated && !IsDisposed && !GameMode.On)
                 {
                     Rectangle monitor = DockScreen.Bounds;
-                    int pillTop = Top + Height - BottomMargin - PillHeightConst;
+                    int pillTop = Top + Height - BottomMargin -
+                        (pillRect.Height > 0 ? (int)Math.Ceiling(pillRect.Height) : PillHeightConst);
                     DockAnchor.Publish(monitor, pillTop);
                 }
                 else DockAnchor.Clear();
@@ -555,7 +553,7 @@ namespace VineDock
         }
 
         static readonly System.Text.RegularExpressions.Regex PkgVersion = new System.Text.RegularExpressions.Regex(@"(WindowsApps\\[^_\\]+)_[^_\\]+_", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        static readonly Dictionary<string, string> LnkCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        static readonly Dictionary<string, KeyValuePair<long,string>> LnkCache = new Dictionary<string, KeyValuePair<long,string>>(StringComparer.OrdinalIgnoreCase);
 
         // Store packages carry their version in the folder name, which changes on update; ignore it when comparing.
         static string NormPath(string p) { return PkgVersion.Replace(p, "$1_*_"); }
@@ -659,9 +657,16 @@ namespace VineDock
 
         static string ResolveLnk(string path)
         {
-            string r;
-            if (LnkCache.TryGetValue(path, out r)) return r;
-            r = null;
+            return ResolveLnk(path, DockScan.Stamp(path));
+        }
+
+        // Only guard the dictionary. A shell lookup must not block other readers.
+        static string ResolveLnk(string path, long stamp)
+        {
+            KeyValuePair<long,string> cached;
+            lock (LnkCache)
+                if (LnkCache.TryGetValue(path, out cached) && cached.Key == stamp) return cached.Value;
+            string r = null;
             try
             {
                 // Avoid loading the dynamic binder for each startup shortcut lookup.
@@ -678,7 +683,11 @@ namespace VineDock
                 r = string.IsNullOrEmpty(r) ? null : Environment.ExpandEnvironmentVariables(r);
             }
             catch { }
-            LnkCache[path] = r;
+            lock (LnkCache)
+            {
+                if (LnkCache.Count >= 512) LnkCache.Clear();
+                LnkCache[path] = new KeyValuePair<long,string>(stamp,r);
+            }
             return r;
         }
 
@@ -980,12 +989,24 @@ namespace VineDock
 
         static bool IsAppFile(string path)
         {
-            string ext = Path.GetExtension(path).ToLowerInvariant();
-            return (ext == ".exe" || ext == ".lnk") && File.Exists(path);
+            return HasAppExtension(path) && File.Exists(path);
+        }
+
+        static bool HasAppExtension(string path)
+        {
+            return path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+                path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase);
         }
 
         internal static bool TryClassify(string target, out Kind kind)
         {
+            long unused;
+            return InspectTarget(target, out kind, out unused);
+        }
+
+        internal static bool InspectTarget(string target, out Kind kind, out long stamp)
+        {
+            stamp = 0;
             kind = Kind.File;
             if (target == "[start]") { kind = Kind.Start; return true; }
             if (target == "[apps]") { kind = Kind.Launchpad; return true; }
@@ -994,9 +1015,25 @@ namespace VineDock
             if (RecycleBin.IsTarget(target)) { kind = Kind.Trash; return true; }
             if (ShellIcons.IsAppsFolderItem(target)) { kind = Kind.App; return true; } // Store apps and other Start menu apps
             if (IsUri(target)) { kind = Kind.Url; return true; }
-            if (Directory.Exists(target)) { kind = Kind.Folder; return true; }
-            if (File.Exists(target)) { kind = IsAppFile(target) ? Kind.App : Kind.File; return true; }
-            return false;
+            // Both properties read one metadata snapshot. Never combine a new
+            // timestamp with a cached "missing" classification or the reverse.
+            try
+            {
+                var file = new FileInfo(target);
+                var attributes = file.Attributes;
+                if (attributes == (FileAttributes)(-1)) return false;
+                if ((attributes & FileAttributes.Directory) != 0) kind = Kind.Folder;
+                else
+                {
+                    kind = HasAppExtension(target) ? Kind.App : Kind.File;
+                    stamp = file.LastWriteTimeUtc.Ticks;
+                }
+                return true;
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+            catch (ArgumentException) { return false; }
+            catch (NotSupportedException) { return false; }
         }
 
         static bool FanClickMode(Item it) { return it.Kind == Kind.Folder && SetCfg.GetBool("fan-click", false); }

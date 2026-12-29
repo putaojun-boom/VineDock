@@ -265,9 +265,10 @@ namespace VineWidget
             Rebuild();
         }
 
-        protected override void OnDpiReady()
+        protected override void OnDisplayScale(float previous, Rectangle suggested)
         {
-            Rebuild();
+            // The board is anchored to the primary screen, independent cards are not.
+            if (IsHandleCreated) BeginInvoke(new Action(delegate { if (!IsDisposed) Rebuild(); }));
         }
 
         bool resumingCards;
@@ -279,7 +280,8 @@ namespace VineWidget
                 Math.Abs(DpiScale-Native.GetDpiScale(Handle))>.001f)return false;
             foreach(var w in cardWindows.Values){
                 if(w.IsDisposed || !w.IsHandleCreated || w.Canvas==null ||
-                    w.Canvas.Size!=w.Size || !Bounds.Contains(w.Bounds))return false;
+                    w.Canvas.Size!=w.Size || !Bounds.Contains(w.Bounds) ||
+                    Math.Abs(w.DpiScale-DpiScale)>.001f)return false;
             }
             return true;
         }
@@ -350,16 +352,7 @@ namespace VineWidget
                 return;
             }
 
-            Rectangle work = Screen.PrimaryScreen.WorkingArea;
-            // The menu bar is a pure overlay and no longer changes the desktop work area.
-            // Keep the widget board below it explicitly, otherwise the top row of cards
-            // would sit under the bar when the work area starts at y=0.
-            int barTop = VineDock.TopBar.BarHeight;
-            if (work.Top < barTop)
-            {
-                work.Y = barTop;
-                work.Height = Math.Max(100, work.Height - barTop);
-            }
+            Rectangle work = CardDisplay.WorkArea(Screen.PrimaryScreen);
             // A display-mode change can also change the window DPI; refresh it here so
             // the logical canvas and the user's scale never mix old and new DPI values.
             RefreshDpiScale();
@@ -420,6 +413,9 @@ namespace VineWidget
             float[] heights = new float[cards.Count];
             float[] visW = new float[cards.Count];
             float[] visH = new float[cards.Count];
+            var home = new CardDisplay { Work=work, Dpi=dpi };
+            float ui = Config.UiScale();
+            var cardDisplays = new CardDisplay[cards.Count];
             bool[] hand = new bool[cards.Count];
             List<int> leftRail = new List<int>();
             for (int i = 0; i < cards.Count; i++)
@@ -454,7 +450,10 @@ namespace VineWidget
                 }
                 visW[i] = widths[i] * cardZoom;
                 visH[i] = heights[i] * cardZoom;
-                hand[i] = Config.FreeLayout && Config.Get("card-pos-" + c0.Def.Id, "").Length > 0;
+                string location = Config.FreeLayout ? Config.Get("card-pos-" + c0.Def.Id, "") : "";
+                CardDisplay display = home.Resolve(location,ui);
+                cardDisplays[i] = display;
+                hand[i] = location.Length > 0 && !display.Missing;
                 if (hand[i]) continue;
                 // 1.9.13: one column for every card. Shelves used to be pushed to a right
                 // rail, which is what produced the 3+2 composition this build retires.
@@ -470,38 +469,28 @@ namespace VineWidget
             handUsable = true;
             if (Config.FreeLayout && leftRail.Count < cards.Count)
             {
-                // 1.9.15: saved spots and saved sizes are 4K design pixels, and the renderer
-                // shows every card at (value * ui). Comparing a raw 4K spot against a 2K
-                // working area therefore reported "does not fit" on every smaller screen and
-                // fell back to the adaptive rails, which is exactly why the 2K/1K desktop
-                // stopped matching the 4K composition. Both sides are converted the same way
-                // the renderer converts them, so the check only fires when a spot really is
-                // off screen after scaling.
-                float ui = Config.UiScale();
-                for (int i = 0; i < cards.Count && handUsable; i++)
+                // Keep secondary cards independent when the primary layout no longer fits.
+                for (int i=0; i<cards.Count && handUsable; i++)
                 {
                     if (!hand[i]) continue;
-                    Point pos = Config.CardPosition(cards[i].Def.Id, Point.Empty);
-                    if (pos.X == 0 && pos.Y == 0) continue;
-                    SizeF savedSz = Config.CardSize(cards[i].Def.Id, SizeF.Empty);
-                    float cw = savedSz.Width > 0f ? savedSz.Width * scale * ui : visW[i] * unit;
-                    float ch = savedSz.Height > 0f ? savedSz.Height * scale * ui : visH[i] * unit;
-                    float px = pos.X * ui;
-                    float py = pos.Y * ui;
-                    if (px + cw > work.Right + 8 || py + ch > work.Bottom + 8 ||
-                        px < work.Left - 8 || py < work.Top - 8)
-                    {
-                        handUsable = false;
-                    }
+                    string id = cards[i].Def.Id;
+                    CardDisplay display = cardDisplays[i];
+                    if (display.Work != work || display.Position.IsEmpty) continue;
+                    SizeF saved = Config.CardSize(id,SizeF.Empty);
+                    float w = saved.Width > 0 ? saved.Width*scale*ui : visW[i]*unit;
+                    float h = saved.Height > 0 ? saved.Height*scale*ui : visH[i]*unit;
+                    Point pos = display.Position;
+                    if (pos.X+w > work.Right+8 || pos.Y+h > work.Bottom+8 ||
+                        pos.X < work.Left-8 || pos.Y < work.Top-8) handUsable = false;
                 }
                 if (!handUsable)
                 {
-                    Config.Log("WIDGET hand layout does not fit " +
-                        logicalWidth.ToString("0") + "x" + logicalHeight.ToString("0") +
-                        ", using adaptive rails");
-                    for (int i = 0; i < cards.Count; i++) hand[i] = false;
                     leftRail.Clear();
-                    for (int i = 0; i < cards.Count; i++) leftRail.Add(i);
+                    for (int i=0; i<cards.Count; i++)
+                    {
+                        if (cardDisplays[i].Work == work) hand[i] = false;
+                        if (!hand[i]) leftRail.Add(i);
+                    }
                 }
             }
 

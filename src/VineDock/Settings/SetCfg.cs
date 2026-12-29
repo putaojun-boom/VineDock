@@ -1,16 +1,8 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
-using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Drawing.Text;
 using System.IO;
-
 using System.Linq;
-using System.Runtime.InteropServices;
-using System.Text;
 using System.Windows.Forms;
-using Microsoft.Win32;
 
 namespace VineDock
 {
@@ -18,22 +10,44 @@ namespace VineDock
     {
         static readonly object gate = new object();
 
+        static readonly char[] Separators = { ' ', '\t', '=' };
         static bool IsKey(string line, string key)
         {
             string t = line.Trim();
-            if (!t.StartsWith("@")) return false;
-            t = t.Substring(1);
-            if (!t.StartsWith(key, StringComparison.OrdinalIgnoreCase)) return false;
-            if (t.Length == key.Length) return true;
-            char c = t[key.Length];
-            return c == ' ' || c == '=' || c == '\t';
+            int end = key.Length + 1;
+            return t.Length >= end && t[0] == '@' &&
+                (t.Length == end || Array.IndexOf(Separators, t[end]) >= 0) &&
+                string.Compare(t, 1, key, 0, key.Length, StringComparison.OrdinalIgnoreCase) == 0;
         }
 
-        // Read a single snapshot per settings revision, including during theme changes.
-        static string[] directives;
+        // Index each revision once. Later directives override earlier ones, including
+        // explicit empty values. Only the first separator '=' belongs to the syntax.
+        static Dictionary<string, string> ReadOptions(string path)
+        {
+            var options = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string raw in File.ReadLines(path))
+            {
+                string t = raw.Trim();
+                if (t.Length < 2 || t[0] != '@') continue;
+                int end = t.IndexOfAny(Separators, 1);
+                if (end < 0) end = t.Length;
+                if (end == 1) continue;
+                int start = end;
+                while (start < t.Length && char.IsWhiteSpace(t[start])) start++;
+                if (start < t.Length && t[start] == '=')
+                {
+                    start++;
+                    while (start < t.Length && char.IsWhiteSpace(t[start])) start++;
+                }
+                options[t.Substring(1, end - 1)] = t.Substring(start);
+            }
+            return options;
+        }
+
         static readonly object memoGate = new object();
-        static readonly Dictionary<string, string> memo = new Dictionary<string, string>();
-        static long memoTicks = -1, memoLen = -1; static int memoAt;
+        static Dictionary<string, string> memo;
+        static long memoTicks, memoLen;
+        static int memoAt;
         public static void ReplaceConfig(string data)
         {
             lock(gate) {
@@ -41,39 +55,31 @@ namespace VineDock
                 ForgetMemo();
             }
         }
-        internal static void ForgetMemo() { lock (memoGate) { memo.Clear(); directives=null; memoTicks = -1; memoLen = -1; } }
+        internal static void ForgetMemo() { lock (memoGate) memo = null; }
 
         public static string Get(string key)
         {
+            if (string.IsNullOrEmpty(key)) return null;
             try
             {
-                lock(memoGate)
+                lock (memoGate)
                 {
-                    int now=Environment.TickCount;
-                    if(directives==null || unchecked((uint)(now-memoAt))>=100){
-                        var fi=new FileInfo(AppPaths.Config);
-                        if(!fi.Exists){ForgetMemo();return null;}
-                        long ticks=fi.LastWriteTimeUtc.Ticks,len=fi.Length;
-                        if(directives==null || ticks!=memoTicks || len!=memoLen){
-                            directives=File.ReadAllLines(fi.FullName)
-                                .Where(line=>line.TrimStart().StartsWith("@",StringComparison.Ordinal)).ToArray();
-                            memo.Clear();
-                            memoTicks=ticks;
-                            memoLen=len;
+                    int now = Environment.TickCount;
+                    if (memo == null || unchecked((uint)(now - memoAt)) >= 100)
+                    {
+                        var file = new FileInfo(AppPaths.Config);
+                        if (!file.Exists) { memo = null; return null; }
+                        long ticks = file.LastWriteTimeUtc.Ticks, len = file.Length;
+                        if (memo == null || ticks != memoTicks || len != memoLen)
+                        {
+                            memo = ReadOptions(file.FullName);
+                            memoTicks = ticks;
+                            memoLen = len;
                         }
-                        memoAt=now;
+                        memoAt = now;
                     }
                     string found;
-                    if(memo.TryGetValue(key,out found))return found;
-                    foreach(string raw in directives){
-                        if(!IsKey(raw,key))continue;
-                        // Only a leading '=' separates key and value. Embedded '=' characters
-                        // belong to the payload (Base64 padding, URLs, file names).
-                        string t=raw.Trim().Substring(1+key.Length).TrimStart();
-                        found=t.StartsWith("=",StringComparison.Ordinal)?t.Substring(1).TrimStart():t;
-                    }
-                    memo[key]=found;
-                    return found;
+                    return memo.TryGetValue(key, out found) ? found : null;
                 }
             }
             catch { return null; }
@@ -81,10 +87,15 @@ namespace VineDock
 
         public static bool GetBool(string key, bool def)
         {
-            string v = Get(key);
+            return ParseBool(Get(key), def);
+        }
+
+        internal static bool ParseBool(string v, bool def)
+        {
             if (v == null) return def;
-            v = v.ToLowerInvariant();
-            return !(v == "off" || v == "false" || v == "no" || v == "0");
+            return v != "0" && !v.Equals("off", StringComparison.OrdinalIgnoreCase)
+                && !v.Equals("false", StringComparison.OrdinalIgnoreCase)
+                && !v.Equals("no", StringComparison.OrdinalIgnoreCase);
         }
 
         internal static string[] MergeOptions(IEnumerable<string> source, IDictionary<string,string> values)

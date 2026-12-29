@@ -119,6 +119,10 @@ namespace VineDock
             if (toastTimer != null) { toastTimer.Dispose(); toastTimer = null; }
         }
 
+        int stripLoad = -1;
+        long stripTx = -1, stripRx = -1;
+        string stripLoadText, stripUpload, stripDownload;
+
         void DrawSystemStrip(Graphics g, Item it, RectangleF r)
         {
             RectangleF ring, net, tiles;
@@ -146,7 +150,9 @@ namespace VineDock
             using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
             {
                 sf.FormatFlags |= StringFormatFlags.NoWrap;
-                g.DrawString(((int)Math.Round(pct)) + "%", percent, b, ring, sf);
+                int load = (int)Math.Round(pct);
+                if (stripLoad != load) { stripLoad = load; stripLoadText = load + "%"; }
+                g.DrawString(stripLoadText, percent, b, ring, sf);
             }
 
             if(Theme.Current!="invisible") using (var sep = new Pen(Color.FromArgb(52,stripInk), 1f))
@@ -159,9 +165,11 @@ namespace VineDock
             {
                 sf.FormatFlags |= StringFormatFlags.NoWrap;
                 var speed = DesktopMeter.Current.Speed;
-                g.DrawString("↑" + VineWidget.Metrics.FormatRate(speed.Tx), f, b,
+                if (speed.Tx != stripTx) { stripTx = speed.Tx; stripUpload = "↑" + VineWidget.Metrics.FormatRate(stripTx); }
+                if (speed.Rx != stripRx) { stripRx = speed.Rx; stripDownload = "↓" + VineWidget.Metrics.FormatRate(stripRx); }
+                g.DrawString(stripUpload, f, b,
                     new RectangleF(net.X, net.Y + net.Height * 0.04f, net.Width + Px(2), net.Height * 0.46f), sf);
-                g.DrawString("↓" + VineWidget.Metrics.FormatRate(speed.Rx), f, b,
+                g.DrawString(stripDownload, f, b,
                     new RectangleF(net.X, net.Y + net.Height * 0.5f, net.Width + Px(2), net.Height * 0.46f), sf);
             }
 
@@ -194,13 +202,7 @@ namespace VineDock
 
         void ShowToolMenu(Item it)
         {
-            if(powerMenu!=null)powerMenu.Dispose();
-            var menu=powerMenu=new ContextMenuStrip {ShowImageMargin=false,Font=Typography.Text(10f)};
-            if(!SystemInformation.HighContrast){
-                menu.BackColor=Color.FromArgb(32,38,48);
-                menu.ForeColor=Color.FromArgb(238,242,248);
-                menu.Renderer=new PowerMenuRenderer();
-            }
+            var menu = CreateToolMenu();
             for(int i=0;i<=(it.HasDesktopTile?5:4);i++){
                 int action=i;
                 menu.Items.Add(ToolName(action),null,delegate { ActivateTool(it,action); });
@@ -211,9 +213,7 @@ namespace VineDock
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("设置…",null,delegate {SettingsForm.ShowSettings();});
             menu.Items.Add("电源菜单…",null,delegate {BeginInvoke((Action)delegate {ShowPowerMenu(it);});});
-            menu.Closed+=delegate {powerMenuClosedAt=DateTime.Now; StopPowerMenuWatch();};
             menu.Show(this,new Point((int)it.Rect.Left,(int)it.Rect.Top-Px(5)),ToolStripDropDownDirection.AboveRight);
-            StartPowerMenuWatch();
         }
 
         void ActivateTool(Item it,int zone)

@@ -69,7 +69,7 @@ namespace VineDock
 							Name = item.Name,
 							Target = item.Path,
 							IsFile = true,
-							Icon = ((bitmap == null) ? null : DockForm.Tile(bitmap))
+							Icon = bitmap == null ? null : PrepareTileIcon(DockForm.Tile(bitmap))
 						});
 					}
 					try

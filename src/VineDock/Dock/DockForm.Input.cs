@@ -258,14 +258,14 @@ namespace VineDock
             catch (Exception ex) { Program.Log(ex); }
         }
 
-        // Two settings entries are intentional now: VineDock Settings and Windows Settings,
-        // both in the fixed dock. Older configs removed one or kept Windows Settings in the
-        // normal section; normalise them into [fixed] and drop duplicates.
+        // The fixed dock carries two settings entries: VineDock Settings and Windows Settings,
+        // both drawn with the same dial artwork (③). Configs written by the single-entry build
+        // get Windows Settings restored into [fixed] once, keeping only one copy there.
         void EnsureSystemSettingsInFixed()
         {
             try
             {
-                if (SetCfg.Get("settings-pair-1") == "1") return;
+                if (SetCfg.Get("settings-pair-2") == "1") return;
                 List<string> lines = File.Exists(configPath) ? File.ReadAllLines(configPath).ToList() : new List<string>();
                 int fixedAt = lines.FindIndex(l => string.Equals(l.Trim(), "[fixed]", StringComparison.OrdinalIgnoreCase));
                 if (fixedAt < 0) { lines.Insert(0, "[fixed]"); fixedAt = 0; }
@@ -306,7 +306,7 @@ namespace VineDock
                     ConfigFile.Save(configPath, lines);
                     LoadConfig();
                 }
-                SetCfg.Set("settings-pair-1", "1", false);
+                SetCfg.Set("settings-pair-2", "1", false);
             }
             catch (Exception ex) { Program.Log("system settings fixed: " + ex); }
         }
@@ -660,12 +660,11 @@ namespace VineDock
 
             if (e.Button == MouseButtons.Right)
             {
-                // The system strip tiles are direct buttons; 整理桌面 additionally offers its
-                // five arrange modes on right-click (the other tiles keep their no-menu behavior).
+                // Only the arrange tile has a context menu. Consume other strip clicks here
+                // so they cannot fall through to the dock's general menu.
                 if (index >= 0 && string.Equals(items[index].Target, "@system", StringComparison.OrdinalIgnoreCase))
                 {
                     if (StripZoneAt(items[index], e.X, e.Y) == 3) ShowArrangeModeMenu(items[index], e.X, e.Y);
-                    else ShowToolMenu(items[index]);
                     return;
                 }
                 if (dotHit) ShowWindowsMenu(items[index], e.Location); else ShowMenu(index >= 0 ? items[index] : null, e.Location);
@@ -1164,17 +1163,18 @@ namespace VineDock
         {
             if (disposing)
             {
+                GameMode.Changed -= PostGameModeSwitch;
+                ZOrder.Forget(this);
+                if (cursorGuard != null) cursorGuard.Dispose();
                 ReleaseStripResources();
                 Genie.Uninstall();
                 WindowTheme.Uninstall();
                 DockAnchor.Clear();
                 ReleaseBottom();
                 TaskbarControl.Restore();
-                foreach(var it in items)it.ReleaseSizes();
+                ReleaseHiddenDock();
                 if(powerTile!=null){powerTile.Dispose();powerTile=null;}
                 foreach (Bitmap b in iconCache.Values) b.Dispose();
-                if (surface != null) surface.Dispose();
-                if (lensStrip != null) lensStrip.Dispose();
                 if (popup != null) popup.Close();
                 vsync.Dispose();
                 focusTimer.Dispose();

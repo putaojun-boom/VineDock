@@ -76,8 +76,28 @@ namespace VineDock {
             t.Top=top;t.Bottom=bottom;t.Rim=rim;t.Ink=ink;t.Accent=detail;t.Clear=false;
             return t;
         }
+        static bool IsWindowsSettingsApp(Item it){
+            if(it==null || it.Kind!=Kind.App)return false;
+            if(IsSettingsAppName(it.Label))return true;
+            string t=it.Target??"";
+            return t.IndexOf("windows.immersivecontrolpanel",StringComparison.OrdinalIgnoreCase)>=0;
+        }
         static Bitmap DockArtwork(Item it){
-            if(!it.Fixed)return it.Icon;
+            if(!it.Fixed){
+                // The Windows Settings app tile (also shown in Launchpad) must use the exact same
+                // artwork as Launchpad 设置. Before this it kept the baked System Settings.png (②
+                // thin gear) in the dock while Launchpad showed the vector dial (③).
+                if(IsWindowsSettingsApp(it)){
+                    string akey="app-settings|"+IconPack.Enabled+"|"+Theme.Current+"|"+it.Label+"|"+IconChoice.UseOriginal(null,it.Label);
+                    Bitmap ac;
+                    if(themedTools.TryGetValue(akey,out ac))return ac;
+                    Bitmap dial=LaunchpadSettingsArtwork(it.Label);
+                    if(dial==null && !IsSettingsAppName(it.Label) && IconPack.Enabled && !IconChoice.UseOriginal(null,it.Label))
+                        dial=LaunchpadSettingsForTheme(Theme.Current,192);
+                    if(dial!=null){ themedTools[akey]=dial; return dial; }
+                }
+                return it.Icon;
+            }
             if(SetCfg.Get("dock-tool-style")=="original")return it.Icon;
             if(it.ToolArtId==null)it.ToolArtId=ToolId(it.Target);
             if(it.ToolArtId.Length==0)return it.Icon;
@@ -94,8 +114,8 @@ namespace VineDock {
             if(themedTools.TryGetValue(key,out cached))return cached;
             Bitmap art;
             if(it.ToolArtId=="windows"){
-                // Dock "设置" (Windows Settings) keeps the vector dial with 20 teeth, three
-                // spokes and accent ticks, matching the Launchpad "设置" tile (③). Themes
+                // Dock "设置" (Windows Settings, ms-settings:) keeps the vector dial with 20 teeth,
+                // three spokes and accent ticks, matching the Launchpad "设置" tile (③). Themes
                 // recolour the shared plate, ink and accent; invisible keeps its transparent plate.
                 art=DialToolArtwork(ToneFor(palette),96);
             }else{

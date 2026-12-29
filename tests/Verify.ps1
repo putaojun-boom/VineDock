@@ -70,14 +70,50 @@ if ($PSVersionTable.PSEdition -eq 'Core') {
     Write-Host 'PASS: plain-HTTP update URL rejected'
 }
 $setup = [Reflection.Assembly]::LoadFile((Resolve-Path $expected).Path)
-$payload = @{'VineDockPayload.exe'='VineDock.new.exe';'VineIslandPayload.exe'='VineIsland.exe';'RecoveryPayload.exe'='VineDockRecovery.exe';'UninstallPayload.exe'="VineUninstall-$v.exe";'IconPack.zip'='IconPack.zip';'MirrorDockPayload.zip'='MirrorDockPayload.zip'}
+Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem
+$reader = $setup.GetType('InstallerArchive',$true)
+$openArchive = $reader.GetMethod('Open',$flags)
+$archive = $openArchive.Invoke($null,$null)
+$zip = $reader.GetField('zip',[Reflection.BindingFlags]'Instance,NonPublic').GetValue($archive)
+$payload = @{
+    'VineDockPayload.exe'='VineDock.new.exe'; 'VineIslandPayload.exe'='VineIsland.exe'
+    'RecoveryPayload.exe'='VineDockRecovery.exe'; 'UninstallPayload.exe'="VineUninstall-$v.exe"
+    'SettingsIcon.ico'='..\assets\App\settings.ico'; 'MirrorIcon.ico'='..\assets\App\mirror.ico'
+    'BrandIcon.ico'='..\assets\App\vinedock.ico'; 'AppsIcon.ico'='..\assets\App\apps.ico'
+    'DefaultDock.txt'='..\assets\defaults\dock.txt'; 'DefaultWidgets.txt'='..\assets\defaults\widgets.txt'
+    'DefaultIconMap.txt'='..\assets\defaults\iconmap.txt'; 'DefaultAvatar.png'='..\assets\defaults\avatar.png'
+    'DefaultLaunchpadSort.txt'='..\assets\defaults\launchpad-sort.txt'
+    'DefaultLaunchpadUsage.txt'='..\assets\defaults\launchpad-usage.txt'
+}
+foreach($folder in 'icons','icons-dark') {
+    foreach($file in Get-ChildItem "..\assets\$folder" -Filter '*.png' -File) {
+        $payload.Add("$folder/$($file.Name)", $file.FullName)
+    }
+}
+$toolRoot = (Resolve-Path '..\tools').Path
+foreach($file in Get-ChildItem '..\tools\MirrorDock' -Recurse -File) {
+    $payload.Add($file.FullName.Substring($toolRoot.Length+1).Replace('\','/'),$file.FullName)
+}
+if ($zip.Entries.Count -ne $payload.Count) { throw 'Unexpected file count in installer' }
 foreach ($key in $payload.Keys) {
-    $stream = $setup.GetManifestResourceStream($key)
-    if (!$stream) { throw "Missing $key" }
-    try { if ((Get-FileHash -InputStream $stream).Hash -ne (Get-FileHash $payload[$key]).Hash) { throw "Invalid $key" } }
+    $entry = $zip.GetEntry($key)
+    if (!$entry) { throw "Missing $key" }
+    $stream = $entry.Open()
+    try { if ((Get-FileHash -InputStream $stream).Hash -ne (Get-FileHash -LiteralPath $payload[$key]).Hash) { throw "Invalid $key" } }
     finally { $stream.Dispose() }
 }
-Write-Host 'PASS: 6 installer payloads match local build'
+Write-Host "PASS: all $($payload.Count) embedded files match local build byte for byte"
+$decode = $reader.GetMethod('Decode',$flags)
+$packed = [IO.File]::ReadAllBytes((Resolve-Path 'Payload.lzms').Path)
+$info = [IO.File]::ReadAllBytes((Resolve-Path 'Payload.info').Path)
+foreach ($buffer in @($packed,$info)) {
+    $last = $buffer.Length-1
+    $buffer[$last] = $buffer[$last] -bxor 1
+    try { $decode.Invoke($null,@($packed,$info)); throw 'Accepted modified installer data' }
+    catch { if ($_.Exception.GetBaseException() -isnot [IO.InvalidDataException]) { throw } }
+    $buffer[$last] = $buffer[$last] -bxor 1
+}
+Write-Host 'PASS: rejected changed compressed data and changed archive digest'
 
 $choice = $setup.GetType('VineDockSetup',$true).GetMethod('StartupEnabled',$flags)
 foreach ($value in 0,1,$null) {
@@ -252,12 +288,38 @@ try {
         $script:injected=$true
         throw 'fixture interrupted'
     }
-    try { $transaction.Invoke($null,@([string]$dir,$action)) } catch { if(!$script:injected){throw} }
+    try { $transaction.Invoke($null,@([string]$dir,$archive,$action)) } catch { if(!$script:injected){throw} }
     if(!$script:injected -or [IO.File]::ReadAllText($oldFile) -ne 'previous' -or [IO.File]::ReadAllText($extra) -ne 'keep' -or (Test-Path (Join-Path $dir 'apps.ico'))) {
         throw 'Rollback did not preserve original content'
     }
     Write-Host 'PASS: interrupted setup transaction, Unicode path and unrelated file'
+
+    # Exercise only program file installation and manifest-based removal in this
+    # temporary folder. Never stop a running app or touch shell settings.
+    $write = $setup.GetType('VineDockSetup',$true).GetMethod('InstallFiles',$flags)
+    $write.Invoke($null,@([string]$dir,$archive,$null))
+    $installed = @{
+        'VineDockPayload.exe'='VineDock.exe'; 'VineIslandPayload.exe'='VineIsland.exe'
+        'RecoveryPayload.exe'='VineDockRecovery.exe'; 'UninstallPayload.exe'='Uninstall.exe'
+        'SettingsIcon.ico'='settings.ico'; 'MirrorIcon.ico'='mirror.ico'
+        'BrandIcon.ico'='vinedock.ico'; 'AppsIcon.ico'='apps.ico'
+    }
+    foreach ($name in $payload.Keys) {
+        if ($name -like 'Default*') { continue }
+        $rel = if ($name -like 'MirrorDock/*') { "tools/$name" } elseif ($installed.ContainsKey($name)) { $installed[$name] } else { $name }
+        if ((Get-FileHash -LiteralPath (Join-Path $dir $rel)).Hash -ne (Get-FileHash -LiteralPath $payload[$name]).Hash) {
+            throw "File changed during installation: $name"
+        }
+    }
+    $uninstaller = [Reflection.Assembly]::LoadFile((Resolve-Path "VineUninstall-$v.exe").Path)
+    $remove = $uninstaller.GetType('VineDockUninstaller.Program',$true).GetMethod('DeleteInstallDir',$flags)
+    $remove.Invoke($null,@([string]$dir))
+    if (@(Get-ChildItem -LiteralPath $dir -Force).Count -ne 1 -or [IO.File]::ReadAllText($extra) -ne 'keep') {
+        throw 'File uninstall left application files or removed unrelated content'
+    }
+    Write-Host 'PASS: installed all program files, verified hashes and removed only installed content' 
 } finally {
+    $archive.Dispose()
     foreach($file in @($oldFile,$extra,(Join-Path $dir 'apps.ico'))){
         if(Test-Path -LiteralPath $file){Remove-Item -LiteralPath $file}
     }

@@ -177,42 +177,6 @@ namespace VineDock
             return null;
         }
 
-        // Game Bar's floating capture-status widget may be pinned anywhere on
-        // screen, and it can appear a few seconds after recording starts. Count
-        // bright red pixels on the whole screen as a location-independent marker.
-        static unsafe int RedPixels()
-        {
-            try
-            {
-                Rectangle wa = Screen.PrimaryScreen.Bounds;
-                using (Bitmap bmp = new Bitmap(wa.Width, wa.Height, PixelFormat.Format24bppRgb))
-                {
-                    using (Graphics g = Graphics.FromImage(bmp))
-                        g.CopyFromScreen(wa.Left, wa.Top, 0, 0, bmp.Size);
-                    BitmapData data = bmp.LockBits(new Rectangle(0, 0, bmp.Width, bmp.Height),
-                        ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
-                    try
-                    {
-                        byte* basePtr = (byte*)data.Scan0;
-                        int stride = data.Stride;
-                        int n = 0;
-                        for (int y = 0; y < bmp.Height; y += 2)
-                        {
-                            byte* row = basePtr + y * stride;
-                            for (int x = 0; x < bmp.Width; x += 2)
-                            {
-                                byte* p = row + x * 3;
-                                if (p[2] > 170 && p[1] < 80 && p[0] < 80) n++;
-                            }
-                        }
-                        return n;
-                    }
-                    finally { bmp.UnlockBits(data); }
-                }
-            }
-            catch { return -1; }
-        }
-
 
         // All start/stop transitions happen on the Forms thread. The worker owns the
         // detached process until it has finished writing, even if the user clicks again.

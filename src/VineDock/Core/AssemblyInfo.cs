@@ -36,5 +36,5 @@ using System.Runtime.InteropServices;
 
 internal static class VineRelease
 {
-    internal const string Version = "1.0.18";
+    internal const string Version = "1.0.49";
 }

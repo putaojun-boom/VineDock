@@ -50,13 +50,6 @@ namespace VineWidget
 
         static float ShelfRowHFor(int shelf) { return ShelfIsList(shelf) ? ShelfListRowH : ShelfCellH; }
 
-        // rows*step minus the trailing gap: the height a block of rows actually occupies.
-        static float ShelfRowsHeight(int shelf, int rows)
-        {
-            if (rows <= 0) return 0f;
-            return rows * ShelfStepFor(shelf) - (ShelfStepFor(shelf) - ShelfRowHFor(shelf));
-        }
-
         static bool ShelfKind(WidgetKind kind)
         {
             return kind == WidgetKind.ShelfWork || kind == WidgetKind.ShelfDocs;
@@ -71,12 +64,6 @@ namespace VineWidget
             return Math.Max(1, (int)((tileArea + ShelfGap) / (ShelfCellW + ShelfGap)));
         }
 
-
-        static int ShelfRowsFitFor(int shelf, float cardHeight)
-        {
-            float step = ShelfStepFor(shelf), rowH = ShelfRowHFor(shelf);
-            return Math.Max(1, (int)((cardHeight - ShelfTopPad - ShelfBottomPad + (step - rowH)) / step));
-        }
 
         // A shelf whose width is not an exact number of columns leaves a strip of empty card
         // on the right (up to a full 102 px column step). Width is therefore quantised to the
@@ -399,49 +386,6 @@ namespace VineWidget
             RectangleF label = new RectangleF(stripLeft, top + ShelfPagerBtnH + 2f, ShelfPagerW, ShelfPagerLabelH);
             Ink.Text(g, (plan.Page + 1).ToString(CultureInfo.InvariantCulture) + "/" + plan.Pages.ToString(CultureInfo.InvariantCulture),
                 Typo.UI(9f, FontStyle.Regular), muted, label, StringAlignment.Center, StringAlignment.Center);
-        }
-
-        // One 92 px tile: icon, name, hover plate, optional remove cross.
-        void DrawShelfTile(Graphics g, RectangleF tile, string path, ThemePalette theme,
-            int itemId, int removeId, bool allowRemove)
-        {
-            bool active = hoverAction == itemId || (allowRemove && hoverAction == removeId);
-            using (GraphicsPath p = Ink.Round(tile, 10f))
-            using (SolidBrush fill = new SolidBrush(Color.FromArgb(active ? 34 : 18, theme.Accent)))
-            {
-                g.FillPath(fill, p);
-            }
-
-            Bitmap thumb = ShellThumb.Get(path, 48, 48);
-            if (thumb != null)
-            {
-                g.DrawImage(thumb, new RectangleF(tile.X + (ShelfCellW - 48f) / 2f, tile.Y + 8f, 48f, 48f));
-            }
-            else
-            {
-                Glyph.Draw(g, GlyphKind.Folder,
-                    new RectangleF(tile.X + (ShelfCellW - 36f) / 2f, tile.Y + 14f, 36f, 30f),
-                    theme.Accent, 1.5f);
-            }
-            string name = ShelfDisplayName(path);
-            Ink.Text(g, FitText(name, Typo.UI(9.5f, FontStyle.Regular), ShelfCellW - 8f),
-                Typo.UI(9.5f, FontStyle.Regular), theme.Text,
-                new RectangleF(tile.X + 4f, tile.Y + 60f, ShelfCellW - 8f, 20f),
-                StringAlignment.Center, StringAlignment.Near);
-
-            actionHits.Add(new ActionHit { Id = itemId, Rect = tile });
-            if (!allowRemove || !active) return;
-            // A quiet remove affordance appears only while the tile is
-            // hovered; it sits above the tile hit so a click removes it.
-            RectangleF remove = new RectangleF(tile.Right - 18f, tile.Y + 4f, 15f, 15f);
-            using (GraphicsPath p = Ink.Round(remove, 7.5f))
-            using (SolidBrush fill = new SolidBrush(Color.FromArgb(210, theme.Danger)))
-            {
-                g.FillPath(fill, p);
-            }
-            Ink.Text(g, "×", Typo.Strong(9.5f),
-                Color.White, remove, StringAlignment.Center, StringAlignment.Center);
-            actionHits.Add(new ActionHit { Id = removeId, Rect = remove });
         }
 
         // One list row: 20 px file-type icon, the whole name, the modified date. 「常用文档」 uses

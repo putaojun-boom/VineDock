@@ -68,16 +68,9 @@ namespace VineDock
             [PreserveSig] int SetDuckingPreference([MarshalAs(UnmanagedType.Bool)] bool opt);
         }
 
-        // True when the app currently owns an active audio stream on the default output.
-        public static bool IsPlaying(string process)
-        {
-            foreach (AppSession s in List())
-                if (string.Equals(s.Name, process, StringComparison.OrdinalIgnoreCase)) return true;
-            return false;
-        }
-
         public static List<AppSession> List()
-        {            var res = new List<AppSession>();
+        {
+            var res = new List<AppSession>();
             try
             {
                 var en = (IEnum)new Enumerator();

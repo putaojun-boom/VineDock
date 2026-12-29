@@ -26,8 +26,6 @@ namespace VineDock
         public string AppId;
         public string Title;
         public string Body;
-        public string Launch;          // the toast's launch string (a chat id, a protocol link, ...), if it has one
-        public string ActivationType;  // the toast's activationType ("protocol" for a link), if it says
         public DateTime Time;
     }
 
@@ -490,10 +488,11 @@ namespace VineDock
         // An id Windows doesn't list (a toast sender like "WhatsApp.Root") matched to the AppsFolder app whose name it contains.
         public static KeyValuePair<string, string>? Match(string id)
         {
-            string flat = Squash(id);
+            if (string.IsNullOrEmpty(id)) return null;
             lock (Names)
             {
                 if (Names.ContainsKey(id)) return null;
+                string flat = Squash(id);
                 KeyValuePair<string, string>? best = null;
                 foreach (var app in Apps)
                 {
@@ -507,11 +506,22 @@ namespace VineDock
 
         public static string NameFor(string id)
         {
+            string resolved;
+            return Resolve(id, out resolved);
+        }
+
+        internal static string Resolve(string id, out string resolved)
+        {
+            resolved = id;
             if (string.IsNullOrEmpty(id)) return "";
             string name;
             lock (Names) if (Names.TryGetValue(id, out name)) return name;
             var match = Match(id);
-            if (match != null) return match.Value.Key;
+            if (match != null)
+            {
+                resolved = match.Value.Value;
+                return match.Value.Key;
+            }
 
             // Fall back to something readable from the id itself.
             string tail = id;
@@ -524,6 +534,44 @@ namespace VineDock
             int dot = tail.LastIndexOf('.');
             if (dot >= 0 && dot < tail.Length - 1) tail = tail.Substring(dot + 1);
             return tail;
+        }
+    }
+
+    // Marks a batch only after SQLite has finished reading it. A failed query
+    // can be retried without losing the first messages or replaying the baseline.
+    sealed class NotificationIndex
+    {
+        // Keep two generations of IDs. Only the latest 20 rows can be returned
+        // by a query. A much older toast resurfacing after eviction is not new.
+        const int GenerationSize = 1024;
+        HashSet<long> recent = new HashSet<long>();
+        HashSet<long> previous = new HashSet<long>();
+        DateTime oldest = DateTime.MinValue;
+        internal bool Primed { get; private set; }
+        internal bool Contains(long id) { return recent.Contains(id) || previous.Contains(id); }
+
+        internal void Commit(List<NotificationInfo> rows, DateTime now)
+        {
+            if (recent.Count >= GenerationSize)
+            {
+                var spare = previous;
+                previous = recent;
+                spare.Clear();
+                recent = spare;
+                oldest = now.AddSeconds(-8);
+            }
+            int count = 0;
+            for (int i = 0; i < rows.Count; i++)
+            {
+                var row = rows[i];
+                if (!Contains(row.Id))
+                {
+                    recent.Add(row.Id);
+                    if (Primed && row.Time >= oldest) rows[count++] = row;
+                }
+            }
+            rows.RemoveRange(count, rows.Count - count);
+            Primed = true;
         }
     }
 
@@ -554,14 +602,12 @@ namespace VineDock
         // The -shm index file is skipped: SQLite rebuilds it from the -wal file, and Windows keeps part of it locked.
         static readonly string[] Files = { "wpndatabase.db", "wpndatabase.db-wal" };
 
-        static bool primed;
+        static readonly NotificationIndex index = new NotificationIndex();
         static DateTime lastStamp = DateTime.MinValue;
 
-        // What the user dismissed here. Windows' own list may keep (or fail to clear) these, and the poll re-reads
-        // its database, so dismissed notifications are filtered out locally: by id, or everything up to a "Clear" time.
+        // Respect dismissals saved by earlier versions. Only the notification worker reads them.
         static readonly HashSet<long> dismissed = new HashSet<long>();
         static DateTime clearedUpTo = DateTime.MinValue;
-        static readonly object dismissLock = new object();
 
         // Remembered across restarts (Windows may not let us clear its own list): "all <ticks>" and "id <n>" lines.
         static readonly string DismissFile = Path.Combine(
@@ -584,61 +630,32 @@ namespace VineDock
             catch { }
         }
 
-        static void SaveDismissed(string line)
-        {
-            try { Directory.CreateDirectory(Path.GetDirectoryName(DismissFile)); File.AppendAllText(DismissFile, line + "\r\n"); }
-            catch { }
-        }
-
         static NotificationFeed() { LoadDismissed(); }
 
-        public static bool IsDismissed(NotificationInfo n)
+        static bool IsDismissed(NotificationInfo n)
         {
-            lock (dismissLock) return n.Time <= clearedUpTo || dismissed.Contains(n.Id);
+            return n.Time <= clearedUpTo || dismissed.Contains(n.Id);
         }
 
-        public static void Dismiss(long id)
+        // Retain IDs only. The first snapshot establishes a baseline without replaying old toasts.
+        public static List<NotificationInfo> Poll()
         {
-            lock (dismissLock) { if (dismissed.Add(id)) SaveDismissed("id " + id); }
-        }
-
-        // Nothing that has arrived so far may come back.
-        public static void DismissAll()
-        {
-            lock (dismissLock) { clearedUpTo = DateTime.Now; SaveDismissed("all " + clearedUpTo.Ticks); }
-        }
-        static readonly HashSet<long> seen = new HashSet<long>();
-        static List<NotificationInfo> history = new List<NotificationInfo>();
-
-        // Returns the notifications Windows currently holds (newest first). Notifications that appeared since
-        // the previous call are returned in "added". The first call only records what already exists, so old
-        // notifications don't pop up at startup. Cheap when nothing changed: it only checks file timestamps.
-        public static List<NotificationInfo> Poll(out List<NotificationInfo> added)
-        {
-            added = new List<NotificationInfo>();
             try
             {
                 DateTime stamp = DateTime.MinValue;
                 foreach (string f in Files)
                 {
-                    string path = Path.Combine(SourceDir, f);
-                    if (File.Exists(path)) stamp = stamp > File.GetLastWriteTimeUtc(path) ? stamp : File.GetLastWriteTimeUtc(path);
+                    var file = new FileInfo(Path.Combine(SourceDir, f));
+                    if (file.Exists && file.LastWriteTimeUtc > stamp) stamp = file.LastWriteTimeUtc;
                 }
-                if (stamp == lastStamp && primed) return history;
+                if (stamp == lastStamp && index.Primed) return null;
+                var rows = ReadDatabase();
+                if (rows == null) return null;
+                index.Commit(rows, DateTime.Now);
                 lastStamp = stamp;
-
-                List<NotificationInfo> rows = ReadDatabase();
-                if (rows == null) { lastStamp = DateTime.MinValue; return history; }
-
-                foreach (NotificationInfo n in rows)
-                {
-                    if (seen.Add(n.Id) && primed) added.Add(n);
-                }
-                history = rows;
-                primed = true;
+                return rows;
             }
-            catch (Exception ex) { Program.Log(ex); lastStamp = DateTime.MinValue; }
-            return history;
+            catch (Exception ex) { Program.Log(ex); return null; }
         }
 
         // Copies the database (plus its write-ahead log) so Windows' lock never matters, then reads the newest toasts.
@@ -674,7 +691,11 @@ namespace VineDock
             var result = new List<NotificationInfo>();
             IntPtr db;
             // Read-write on our private copy so SQLite can rebuild the -shm index; the original is never touched.
-            if (sqlite3_open_v2(Path.Combine(CopyDir, "wpndatabase.db"), out db, 2 /* SQLITE_OPEN_READWRITE */, IntPtr.Zero) != 0) return null;
+            if (sqlite3_open_v2(Path.Combine(CopyDir, "wpndatabase.db"), out db, 2 /* SQLITE_OPEN_READWRITE */, IntPtr.Zero) != 0)
+            {
+                if (db != IntPtr.Zero) sqlite3_close(db);
+                return null;
+            }
             try
             {
                 string sql = "SELECT n.Id, h.PrimaryId, n.ArrivalTime, n.Payload FROM Notification n " +
@@ -684,11 +705,20 @@ namespace VineDock
                 if (sqlite3_prepare_v2(db, sql, -1, out stmt, IntPtr.Zero) != 0) return null;
                 try
                 {
-                    while (sqlite3_step(stmt) == 100 /* SQLITE_ROW */)
+                    // A previously accepted ID still occupies its place in the newest
+                    // 20 rows, but requires no payload copy, XML parsing or application lookup.
+                    int accepted = 0;
+                    while (accepted < HistorySize)
                     {
-                        NotificationInfo info = Parse(
-                            sqlite3_column_int64(stmt, 0), Text(stmt, 1), sqlite3_column_int64(stmt, 2), Text(stmt, 3));
-                        if (info != null && !IsDismissed(info) && result.Count < HistorySize) result.Add(info);
+                        int status = sqlite3_step(stmt);
+                        if (status == 101) break; // SQLITE_DONE
+                        if (status != 100) return null; // retry a busy or incomplete snapshot
+                        long id = sqlite3_column_int64(stmt, 0);
+                        if (index.Contains(id)) { accepted++; continue; }
+                        NotificationInfo info = Parse(id, Text(stmt, 1), sqlite3_column_int64(stmt, 2), Text(stmt, 3));
+                        if (info == null || IsDismissed(info)) continue;
+                        accepted++;
+                        result.Add(info);
                     }
                 }
                 finally { sqlite3_finalize(stmt); }
@@ -722,41 +752,74 @@ namespace VineDock
             DateTime time;
             try { time = DateTime.FromFileTime(arrival); } catch { time = DateTime.Now; }
 
-            // What a click should pass to the app: the toast's own launch string and activation type.
-            string launch = null, activation = null;
-            Match toast = Regex.Match(payload, @"<toast\b([^>]*)>", RegexOptions.Singleline);
-            if (toast.Success)
-            {
-                Match l = Regex.Match(toast.Groups[1].Value, @"\blaunch\s*=\s*""([^""]*)""");
-                Match a = Regex.Match(toast.Groups[1].Value, @"\bactivationType\s*=\s*""([^""]*)""");
-                if (l.Success) launch = WebUtility.HtmlDecode(l.Groups[1].Value);
-                if (a.Success) activation = a.Groups[1].Value;
-            }
-
+            string resolved;
+            string name = AppDirectory.Resolve(appId, out resolved);
             return new NotificationInfo
             {
                 Id = id,
-                App = AppDirectory.NameFor(appId),
-                AppId = AppDirectory.Match(appId) != null ? AppDirectory.Match(appId).Value.Value : appId,
+                App = name,
+                AppId = resolved,
                 Title = texts[0],
                 Body = texts.Count > 1 ? string.Join(" ", texts.Skip(1)) : "",
-                Launch = launch,
-                ActivationType = activation,
                 Time = time
             };
         }
 
-        // Asks Windows to clear its notification list. This call is quick; only the fetch API is slow.
-        public static void ClearAll()
+    }
+
+    // Driven by the visible panel's existing UI tick. A completed read is consumed
+    // on the next tick, never posted to a form which might already have closed.
+    sealed class PanelPlayback
+    {
+        readonly Func<Task<MediaInfo>> start;
+        Task<MediaInfo> pending;
+        int? last;
+        internal MediaInfo Current { get; private set; }
+
+        internal PanelPlayback() : this(BeginRead) { }
+        internal PanelPlayback(Func<Task<MediaInfo>> read) { start = read; }
+
+        // The control center and the glass sheet share an in-flight read on the UI thread.
+        static WeakReference<Task<MediaInfo>> shared;
+        static Task<MediaInfo> BeginRead()
         {
-            try
+            Task<MediaInfo> work;
+            if (shared != null && shared.TryGetTarget(out work) && !work.IsCompleted) return work;
+            work = Task.Run(() => {
+                try { return GameMode.On ? null : MediaFeed.Poll(); }
+                catch (Exception ex) { Program.Log(ex); return null; }
+            });
+            shared = new WeakReference<Task<MediaInfo>>(work);
+            return work;
+        }
+
+        internal bool Update(int now, bool visible)
+        {
+            if (!visible)
             {
-                Type type = Rt.Winrt("Windows.UI.Notifications.Management.UserNotificationListener");
-                object listener = Rt.GetStatic(type, "Current");
-                if (Rt.Call(listener, "GetAccessStatus").ToString() == "Allowed") Rt.Call(listener, "ClearNotifications");
+                pending = null;
+                last = null;
+                Current = null;
+                return false;
             }
-            catch (Exception ex) { Program.Log(ex); }
-            lastStamp = DateTime.MinValue; // re-read on the next poll
+            if (pending == null)
+            {
+                if (!last.HasValue || unchecked((uint)(now - last.Value)) >= 700)
+                {
+                    last = now;
+                    pending = start();
+                }
+                return false;
+            }
+            if (!pending.IsCompleted) return false;
+            var next = pending.Result;
+            pending = null;
+            var prior = Current;
+            Current = next;
+            if (prior == null || next == null) return prior != next;
+            return prior.Source != next.Source || prior.Title != next.Title || prior.Artist != next.Artist ||
+                   prior.Playing != next.Playing || prior.Art != next.Art || prior.Actions != next.Actions ||
+                   Math.Abs(prior.Position - next.Position) > 0.25 || Math.Abs(prior.Duration - next.Duration) > 0.5;
         }
     }
 
@@ -771,8 +834,6 @@ namespace VineDock
 
         // Once the user operates a player from the island, keep showing that player while it
         // is alive. A browser video or another app's notification sound must not steal the card.
-        internal static string PinnedSource { get { return pinnedSource; } }
-        internal static void ClearPlayerPin() { pinnedSource = ""; }
         internal static void PinPlayer(MediaInfo card)
         {
             if (card == null) return;
@@ -781,16 +842,7 @@ namespace VineDock
         }
         static bool AnyProcess(string name)
         {
-            if (string.IsNullOrEmpty(name)) return false;
-            try
-            {
-                foreach (var p in System.Diagnostics.Process.GetProcessesByName(name))
-                {
-                    using (p) { if (!p.HasExited) return true; }
-                }
-            }
-            catch { }
-            return false;
+            return !string.IsNullOrEmpty(name) && Proc.ByName(name).Count != 0;
         }
         static bool PlayerAlive(string source)
         {
@@ -800,7 +852,7 @@ namespace VineDock
                 if (source.IndexOf(proc, StringComparison.OrdinalIgnoreCase) >= 0) return AnyProcess(proc);
             foreach (string name in PlayerNames)
                 if (source.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0)
-                    return PlayerProcesses.Any(p => AnyProcess(p));
+                    return Proc.ByNameSet(PlayerProcesses).Values.Any(ids => ids.Count > 0);
             int bang = source.IndexOf('!');
             if (bang >= 0 && bang + 1 < source.Length) return AnyProcess(source.Substring(bang + 1));
             int slash = Math.Max(source.LastIndexOf('\\'), source.LastIndexOf('/'));
@@ -826,7 +878,6 @@ namespace VineDock
 
         // The island's play/pause button must react on the click, even when the player only exposes its song
         // through the window title (no SMTC session). The next real poll clears this once it agrees.
-        public static bool DisplayPlaying { get { return DisplayPlayingFor(Feed.Media); } }
 
         public static bool DisplayPlayingFor(MediaInfo m)
         {
@@ -851,12 +902,8 @@ namespace VineDock
         // Not every Windows player publishes a System Media Transport Controls session. NetEase CloudMusic and
         // several domestic players only put the song in their window title, so when Windows reports no session
         // the title of a known player is used instead of leaving the island at "Nothing playing".
-        static readonly string[] PlayerProcesses = { "cloudmusic", "QQMusic", "KuGou", "Kugou", "kwmusic", "Spotify", "foobar2000", "AIMP" };
+        static readonly string[] PlayerProcesses = { "cloudmusic", "QQMusic", "KuGou", "kwmusic", "Spotify", "foobar2000", "AIMP" };
         static readonly string[] PlayerNames = { "网易云音乐", "NetEase CloudMusic", "QQ音乐", "酷狗音乐", "酷我音乐", "Spotify", "咪咕音乐", "汽水音乐" };
-
-        // True when at least one app is producing sound right now. The feed uses it to poll at full
-        // rate while music plays and to back off when the machine is quiet.
-        public static bool AudioActive { get; private set; }
 
         static readonly object pollLock = new object();
         public static MediaInfo Poll()
@@ -975,7 +1022,6 @@ namespace VineDock
                 // The island is for music players only, exactly like 岛仔. Douyin is not an SMTC
                 // player, so it is deliberately left out instead of being faked with focus + Space.
                 List<AppSession> active = ActiveAudio();
-                AudioActive = active.Count > 0 && active.Exists(a => a.Audible);
 
                 object explicitSession=RefreshChoices(native);
                 if(activeChoice=="cloudmusic" && native!=null)return native;
@@ -1358,27 +1404,14 @@ namespace VineDock
             Dictionary<string, List<uint>> byName = Proc.ByNameSet(PlayerProcesses);
             foreach (string name in PlayerProcesses.OrderByDescending(p => HasAudio(active, p)))
             {
-                List<uint> list = byName.ContainsKey(name) ? byName[name] : new List<uint>();
-                bool anyProcess = false;
+                List<uint> list = byName[name];
+                if (list.Count == 0) continue;
+                bool playing = WindowPlaying(active, name);
                 foreach (uint pid in list)
                 {
-                    anyProcess = true;
-                    bool playing = WindowPlaying(active, name);
-                    var candidates = new List<string>();
                     IntPtr window = Proc.MainWindow(pid);
                     string mainTitle = Proc.WindowTitle(window);
-                    if (!string.IsNullOrWhiteSpace(mainTitle) && !candidates.Contains(mainTitle))
-                        candidates.Add(mainTitle);
-
-                    // The window title is the cheap path. NetEase can hand back an empty or
-                    // generic title while its CEF surface repaints, so enumerate its windows
-                    // and prefer the visible one carrying "song - artist".
-                    MediaInfo m = null;
-                    foreach (string raw in candidates)
-                    {
-                        m = ParseTitle(raw);
-                        if (m != null) break;
-                    }
+                    MediaInfo m = ParseTitle(mainTitle);
                     if (m == null)
                     {
                         foreach (string raw in WindowTitlesForProcess((int)pid))
@@ -1434,20 +1467,14 @@ namespace VineDock
                     }
                 }
 
-                if (anyProcess)
+                // Try cached metadata only after all windows for this player have been checked.
+                MediaInfo cached = WindowFallback(name, playing);
+                if (cached != null)
                 {
-                    // The title can disappear for one poll while the client is switching tracks.
-                    // Keep the previous song alive briefly instead of blanking the island and
-                    // rebuilding the cover on the next poll. This runs after every PID of this
-                    // player has been checked so a hidden helper window cannot mask the real song.
-                    MediaInfo cached = WindowFallback(name, WindowPlaying(active, name));
-                    if (cached != null)
-                    {
-                        if (cached.Duration <= 0) cached.Duration = EstimatedDuration(cached.Title, cached.Artist);
-                        cached.Position = EstimatedPosition(cached.Title, cached.Artist, cached.Playing, cached.Duration);
-                        cached.SampleTicks = DateTime.UtcNow.Ticks;
-                        return cached;
-                    }
+                    if (cached.Duration <= 0) cached.Duration = EstimatedDuration(cached.Title, cached.Artist);
+                    cached.Position = EstimatedPosition(cached.Title, cached.Artist, cached.Playing, cached.Duration);
+                    cached.SampleTicks = DateTime.UtcNow.Ticks;
+                    return cached;
                 }
             }
             return null;
@@ -1455,8 +1482,8 @@ namespace VineDock
 
         static MediaInfo ParseTitle(string raw)
         {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
             raw = raw.Trim();
-            if (raw.Length == 0) return null;
             foreach (string player in PlayerNames)
             {
                 string suffix = " - " + player;
@@ -2070,7 +2097,7 @@ namespace VineDock
                     return;
                 }
                 if (IsNeteaseSource(card.Source)) SendMediaPlayPauseKey();
-                else TogglePlayPause(card.Source, !play);
+                else ToggleSource(card.Source, !play);
                 return;
             }
             int serial = System.Threading.Interlocked.Increment(ref playbackSerial);
@@ -2098,21 +2125,20 @@ namespace VineDock
             });
         }
 
-        public static void TogglePlayPause() { TogglePlayPause(null, DisplayPlaying); }
-
-        public static void TogglePlayPause(string source) { TogglePlayPause(source, DisplayPlaying); }
-
-        public static void TogglePlayPause(string source, bool shownPlaying)
+        public static void TogglePlayPause(MediaInfo card)
         {
-            if(activeChoice.Length>0){
-                var current=Feed.Media;
-                if(AllowsCard(current) && (source==null || current.Source==source))SetIslandPlayback(current,!shownPlaying);
+            bool shownPlaying = DisplayPlayingFor(card);
+            if (activeChoice.Length > 0)
+            {
+                if (AllowsCard(card)) SetIslandPlayback(card, !shownPlaying);
                 return;
             }
+            ToggleSource(card == null ? null : card.Source, shownPlaying);
+        }
+
+        static void ToggleSource(string src, bool shownPlaying)
+        {
             bool target = !shownPlaying;
-            // The button follows whatever source is on the card. Resolve that exact session; using the
-            // system-wide "current" session is what made the island pause a background song instead.
-            string src = source ?? (Feed.Media == null ? null : Feed.Media.Source);
             int now = Environment.TickCount;
             lastToggleSource = src;
             lastToggleAt = now;
@@ -2228,8 +2254,8 @@ namespace VineDock
         {
             return card == null ? null : (card.Session ?? (RecentSkip(Environment.TickCount,card.SkipStamp) ? card.SkipSession : null));
         }
-        public static void Next() { FireForCard("TrySkipNextAsync"); }
-        public static void Previous() { FireForCard("TrySkipPreviousAsync"); }
+        public static void Next(MediaInfo card) { FireForCard(card, "TrySkipNextAsync"); }
+        public static void Previous(MediaInfo card) { FireForCard(card, "TrySkipPreviousAsync"); }
 
         static MusicAction ReadActions(object playback)
         {
@@ -2360,13 +2386,13 @@ namespace VineDock
             return actual;
         }
 
-        static void FireForCard(string method)
+        static void FireForCard(MediaInfo card, string method)
         {
             if(activeChoice.Length>0){
-                if(AllowsCard(Feed.Media))SkipIsland(Feed.Media,method=="TrySkipNextAsync");
+                if(AllowsCard(card))SkipIsland(card,method=="TrySkipNextAsync");
                 return;
             }
-            string src = Feed.Media == null ? null : Feed.Media.Source;
+            string src = card == null ? null : card.Source;
             object s = IsDouyinSource(src) ? null : (SessionMatchingSource(src) ?? session);
             if (s != null) { Task.Run(() => { try { Rt.Call(s, method); } catch { } }); return; }
             Fire(method);

@@ -1498,13 +1498,6 @@ namespace VineDock
 			ApplyShape(true);
 		}
 
-		private string PresetName()
-		{
-			int num = Math.Max(1, Math.Min(MAX_COLS, (base.Width - 2 * Pad) / CellW));
-			int num2 = Math.Max(1, Math.Min(MAX_ROWS, (base.Height - V(46f) - 2 * Pad) / CellH));
-			return num + "×" + num2;
-		}
-
 		private void StartItemDrag(int i)
 		{
 			DataObject dataObject = new DataObject();

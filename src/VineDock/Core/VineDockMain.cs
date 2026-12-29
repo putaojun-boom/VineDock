@@ -72,7 +72,6 @@ namespace VineDock
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32FirstW(IntPtr h, ref PROCENTRY32W e);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32NextW(IntPtr h, ref PROCENTRY32W e);
         [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
-        [DllImport("kernel32.dll", SetLastError = true)] static extern bool TerminateProcess(IntPtr h, uint code);
 
         // All process introspection goes through Proc: a Toolhelp snapshot needs no handle on the
         // target, so protected apps (UU and friends) still report a name, a path and liveness.
@@ -459,6 +458,7 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
                     T("pre-bar"); bar.Show(); T("bar-shown");
                     if (args.Contains("--standby-recovered")) try { dock.ShowActionToast("原生待机未响应，已恢复完整桌面"); } catch { }
                     if (WidgetCfg.AnyVisible) { widgets.Show(); T("widgets-shown"); }
+                    Feed.Arrived += AppAlerts.Arrived;
                     Feed.Start(); T("feed-started");
                     try
                     {
@@ -549,16 +549,7 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
                     StartStallWatch(dock);
                     // WinForms' Control.DefaultFont looks "Microsoft Sans Serif" up by name: ~5 s on this PC's ~3,600 fonts. The first
                     // TextBox (Settings search) would pay that on the UI thread and freeze the bar, so resolve it once in the background.
-                    // (DefaultFont warm-up now starts at main-enter so it overlaps startup work, esp. cold after wake/boot)
-                    // Launchpad is built lazily on first open; keeping a spare full-screen copy resident cost far more
-                    // memory than the few hundred milliseconds it saved.
-                    // One late compact, and no working-set trim. The old rounds at 2.5 s / 8 s / 20 s ran a
-                    // forced compacting GC while the dock was still building its surfaces: it froze the UI
-                    // thread for a measured 4.2 s right after startup, and Explorer showed its "app starting"
-                    // cursor for that whole time (the spinning pointer after an install). The EmptyWorkingSet
-                    // calls at 8 s / 20 s then paged the very bitmaps the next paint needed straight back in,
-                    // which is the 21k-page-fault stall in the log. Trimming stays where a heavy surface is
-                    // genuinely gone (panel close, settings close).
+                    // Keep the desktop responsive during startup. Collect once when idle.
                     {
                         // 1.0.17 G02: only run the late compact when the user has been idle for 10 s and is
                         // neither recording nor in game standby. If busy, retry up to 4 more times (15 s apart)
@@ -573,7 +564,7 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
                             if (!idleOk && trimTries++ < 4) { t.Interval = 15000; return; }
                             t.Stop(); startupTrims.Remove(t); t.Dispose();
                             if (!idleOk) return;
-                            MemTrim.Now(true);
+                            MemTrim.Now();
                         };
                         st.Start(); startupTrims.Add(st);
                     }
@@ -626,7 +617,8 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
                 while (true)
                 {
                     bool parked=GameMode.On;
-                    System.Threading.Thread.Sleep(parked ? 2500 : 500);
+                    if (parked) GameMode.DesktopReady.WaitOne();
+                    else System.Threading.Thread.Sleep(500);
                     try
                     {
                         if (ui.IsDisposed) return;
@@ -845,7 +837,7 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
                 startShown = true;
                 // Judge by the taskbar's real window region, not by the `hidden` flag: a previous
                 // instance can leave the region empty while this instance never set the flag.
-                wasEmpty = TrayRegionEmpty();
+                wasEmpty = TrayRegionEmpty(FindWindow("Shell_TrayWnd", null));
                 ShowWindows();
                 Program.Log("START open: taskbar handed back while Start is up");
             }
@@ -859,11 +851,11 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
 
         static bool wasEmpty;
 
-        static bool TrayRegionEmpty()
+        static bool TrayRegionEmpty(IntPtr tray)
         {
-            IntPtr tray = FindWindow("Shell_TrayWnd", null);
             if (tray == IntPtr.Zero) return false;
             IntPtr rgn = CreateRectRgn(0, 0, 1, 1);
+            if (rgn == IntPtr.Zero) return false;
             try { return GetWindowRgn(tray, rgn) == 1; } // 1 = NULLREGION, i.e. we emptied it
             finally { DeleteObject(rgn); }
         }
@@ -957,6 +949,8 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
         {
             foreach (IntPtr h in TrayWindows())
             {
+                // Replacing an already empty region asks Explorer to repaint needlessly.
+                if (TrayRegionEmpty(h)) continue;
                 IntPtr rgn = CreateRectRgn(0, 0, 0, 0);
                 if (rgn == IntPtr.Zero) continue;
                 if (SetWindowRgn(h, rgn, true) == 0) DeleteObject(rgn); // system owns it on success
@@ -1032,7 +1026,6 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
         [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
         [DllImport("user32.dll")] public static extern IntPtr SetCursor(IntPtr h);
         [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
-        [DllImport("user32.dll")] public static extern bool EnumThreadWindows(uint threadId, EnumWindowsProc cb, IntPtr lParam);
         [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
         [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
         [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
@@ -1040,12 +1033,10 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
         [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);
         public delegate bool EnumChildProc(IntPtr h, IntPtr lp);
         [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr parent, EnumChildProc p, IntPtr lp);
-        [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
         [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int InternalGetWindowText(IntPtr h, StringBuilder s, int n);
         // Reads the cached title without sending WM_GETTEXTLENGTH, so a frozen app can never freeze the dock. Callers only test for 0.
         public static int GetWindowTextLength(IntPtr h) { var sb = new StringBuilder(2); return InternalGetWindowText(h, sb, 2); }
-        [DllImport("user32.dll")] public static extern bool IsHungAppWindow(IntPtr h);
         [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int cmd);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder sb, int max);
         [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int index);
@@ -1068,9 +1059,6 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
         [DllImport("gdi32.dll")] public static extern IntPtr SelectObject(IntPtr hdc, IntPtr obj);
         [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr obj);
         [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int value, int size);
-        [DllImport("kernel32.dll", SetLastError = true)] public static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool QueryFullProcessImageName(IntPtr h, uint flags, StringBuilder name, ref int size);
-        [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SHGetFileInfo(string path, uint attrs, ref SHFILEINFO info, uint size, uint flags);
         [DllImport("shell32.dll")] public static extern int SHGetImageList(int listType, ref Guid iid, out IImageList list);
     }
@@ -1106,6 +1094,14 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
         public void ReleaseSizes(){
             foreach(var b in Scaled.Values)b.Dispose();
             Scaled.Clear();ScaledFrom=null;
+        }
+        // Only trim after interaction stops. Keep the resting size and nearby animation steps.
+        public void TrimIdleSizes(int restingSize){
+            if(Scaled.Count<=8)return;
+            foreach(int size in Scaled.Keys.OrderBy(k=>Math.Abs(k-restingSize)).Skip(8).ToArray()){
+                Scaled[size].Dispose();
+                Scaled.Remove(size);
+            }
         }
         public void RememberSize(int size,Bitmap b){
             if(Scaled.Count>=24){
@@ -1293,31 +1289,8 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
 
         // Slides down out of sight while a fullscreen app is in front (0 = shown, 1 = hidden).
         Spring hideSpring = new Spring(0);
-        int fullscreenTick, taskbarTick, gmPoll;
-        bool hideForApp;
-        string[] hideApps = new string[0]; DateTime hideAppsRead = DateTime.MinValue;
-
-        // Per-app hidden mode: @hide-dock-apps=chrome.exe,code.exe in dock.txt auto-hides the dock while one of those apps is in front.
-        bool HideForFrontApp()
-        {
-            try
-            {
-                if ((DateTime.Now - hideAppsRead).TotalSeconds > 5)
-                {
-                    hideAppsRead = DateTime.Now;
-                    string v = SetCfg.Get("hide-dock-apps");
-                    hideApps = string.IsNullOrWhiteSpace(v) ? new string[0] : v.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim()).ToArray();
-                }
-                if (hideApps.Length == 0) return false;
-                uint pid; NativeMethods.GetWindowThreadProcessId(Win32.GetForegroundWindow(), out pid);
-                string exe = Proc.Path(pid);
-                if (exe == null) return false;
-                string name = System.IO.Path.GetFileName(exe);
-                foreach (string a in hideApps) if (string.Equals(a, name, StringComparison.OrdinalIgnoreCase)) return true;
-            }
-            catch { }
-            return false;
-        }
+        int fullscreenTick, gmPoll;
+        int? taskbarCheckAt, layerCheckAt;
         const double HideOmega = 22, HideZeta = 1.0;
         static float HideDistance { get { return PillHeightConst + BottomMargin + Px(14); } }
         static int PillHeightConst { get { return BasePx + 2 * PadY; } }
@@ -1392,44 +1365,37 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
             if (!ShowDockOn)
             {
                 if (Visible) Hide();
+                ReleaseHiddenDock();
                 return;
             }
             UpdateReservation();
         }
 
-        // Hide Dock / Show Dock is the only thing that changes dock visibility. The dock is
-        // never auto-hidden, never slides and never repositions itself on its own.
         internal void SetDockVisible(bool on)
         {
             ShowDockOn = on;
-            try { SetCfg.SetBool("show-dock", on); } catch { }
+            try { SetCfg.SetBool("show-dock", on); } catch (Exception ex) { Program.Log(ex); }
             if (on)
             {
+                if (GameMode.On || sessionPaused || Fullscreen.StepAside) return;
                 try
                 {
-                    Show();
+                    VineWidget.Metrics.Sample();
                     FitCanvas();
+                    Redraw();
+                    Show();
                     KeepOnTop(this);
-                    // The surface is kept while the dock is hidden, so showing it again is a blit instead of a full
-                    // glass repaint. Only a changed canvas size forces the expensive path.
-                    if (surface != null && surface.Width == Width && surface.Height == Height)
-                        surface.Present(Handle, Left, Top);
-                    else
-                        Redraw();
                     if (!animTimer.Enabled) animTimer.Start();
                 }
-                catch { }
+                catch (Exception ex) { Program.Log(ex); }
+                return;
             }
-            else
-            {
-                try { if (popup != null) popup.Close(); } catch { }
-                try { if (preview != null) preview.Close(); } catch { }
-                // Hiding is visibility only. Releasing the bottom strip here would send SHAppBarMessage to Explorer
-                // on every click, and Explorer answers by reflowing every window and desktop icon - that is the
-                // stutter people see when they toggle Show/Hide Dock a few times. The reservation now follows the
-                // dock's existence, not its visibility.
-                try { Hide(); } catch { }
-            }
+
+            if (popup != null) popup.Close();
+            if (preview != null) preview.Close();
+            // Keep the workspace reservation stable when only visibility changes.
+            Hide();
+            ReleaseHiddenDock();
         }
 
         // With the dock shown and not auto-hiding, its strip is reserved as a bottom appbar so maximized windows stop at
@@ -1463,8 +1429,7 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
             {
                 Rectangle screen = DockScreen.Bounds;
                 int h = PillHeightConst + BottomMargin + 2;
-                DockClamp.Top = screen.Bottom - h;
-                DockClamp.Monitor = screen;
+                DockClamp.SetDock(screen, screen.Bottom - h);
                 DockClamp.Start();
                 // A real bottom appbar is what makes a maximized window stop at the dock's top
                 // edge. Without it the window runs underneath the translucent pill and the glass
@@ -1484,7 +1449,7 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
             dockReserved = false;
             dockReservedHeight = 0;
             try { DockReserve.Detach(IsHandleCreated ? Handle : IntPtr.Zero); } catch { }
-            DockClamp.Top = 0;
+            DockClamp.SetDock(Rectangle.Empty, 0);
         }
 
 
@@ -1591,7 +1556,7 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
             FitCanvas();
             if (ShowDockOn && IsHandleCreated) ReserveBottom();
             if (bigger && IsHandleCreated) BeginInvoke(new Action(RefreshIcons));
-            Invalidate();
+            if (Visible) Redraw();
         }
 
         public DockForm()
@@ -1625,6 +1590,7 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
             refreshTimer.Interval = 2000;
             refreshTimer.Tick += (s, e) =>
             {
+                if (GameMode.On || sessionPaused) return;
                 if (SetCfg.Get("theme")=="schedule" && Theme.Current != SetUi.ThemeSetting())
                 {
                     VineWidgetTheme.ApplyDockChoice(SetUi.ThemeSetting());
@@ -1633,7 +1599,8 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
                 if (ShelfPanel.Busy) return;
                 // The fixed strip reads memory and network; sampling here keeps its numbers live
                 // now that the desktop actions card is gone.
-                try { if (ShowDockOn) VineWidget.Metrics.Sample(); } catch (Exception ex) { Program.Log(ex); }
+                bool paint = ShowDockOn && Visible && !(AutoHideDock && autoHideHidden && hideSpring.IsSettled(1, 0.003));
+                try { if (paint) VineWidget.Metrics.Sample(); } catch (Exception ex) { Program.Log(ex); }
                 MinimizedDock.Track();
                 // The dock list is rebuilt by DockScan the moment its snapshot changes (window opened or
                 // closed, a pinned file replaced, dock.txt edited). Rebuilding again on the timer produced
@@ -1643,7 +1610,7 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
                     || !ReferenceEquals(DockScan.Latest, rebuiltSnap)
                     // Periodically recheck titles and icons which may change without a new HWND.
                     || Fullscreen.Due(Environment.TickCount,lastItemBuild,30000)) RebuildItems();
-                else Redraw();
+                else if (paint) Redraw();
             };
             // 1.4.31: no startup Warm() here. It built a DownloadsFan form on the UI thread four seconds after
             // launch, freezing the dock for 3.5-4.2 s (Windows showed the wait cursor). Folder prefetch already
@@ -1674,7 +1641,7 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
             // pace belongs to this switch alone: game mode keeps a 500 ms fallback poll, and leaving
             // the mode puts it back to the 50 ms resting pace, where Step hands over to the display-refresh driver
             // as soon as the cursor moves.
-            GameMode.Changed += delegate { PostGameModeSwitch(); };
+            GameMode.Changed += PostGameModeSwitch;
             // 1.4.31: a dedicated cursor guard, independent of the animation/vsync path. If a stale wait cursor
             // is left by Explorer or another process, the dock re-asserts its own cursor instead of showing a spinner.
             cursorGuard = new Timer { Interval = 100 };
@@ -1684,8 +1651,9 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
                 {
                     NativeMethods.POINT cp; NativeMethods.GetCursorPos(out cp);
                     Point lp = PointToClient(new Point(cp.X, cp.Y));
-                    cursorGuard.Interval=ClientRectangle.Contains(lp)?100:400;
-                    if (ClientRectangle.Contains(lp))
+                    bool inside = ClientRectangle.Contains(lp);
+                    cursorGuard.Interval = inside ? 100 : 400;
+                    if (inside)
                     {
                         UseWaitCursor = false;
                         Cursor.Current = Cursors.Default;
@@ -1822,7 +1790,7 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
             if (IsDisposed) return;
             if (InvokeRequired) { try { BeginInvoke(new Action(OnThemeChanged)); } catch { } return; }
             foreach (Form f in Application.OpenForms) { try { f.Invalidate(true); } catch { } }
-            try { VineWidget.Program.Apply(); } catch { }
+            VineWidgetTheme.Repaint();
             Redraw();
         }
 
@@ -1956,17 +1924,30 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
             catch (Exception ex) { Program.Log(ex); }
         }
 
+        bool dockDpiQueued;
         protected override void WndProc(ref Message m)
         {
             if(shellNotice!=0 && m.Msg==(int)shellNotice){
                 int code=unchecked((int)m.WParam.ToInt64());
+                if(code==0x8006)AppAlerts.Flash(m.LParam);
                 if(InterestingShellEvent(code,Fullscreen.Active,GameMode.UserHeld))QueueFocusCheck(code,m.LParam);
                 return;
             }
             if (m.Msg == 0x0233) { DropFilesFromShell(m.WParam); return; }
             if (m.Msg == 0x02E0) // WM_DPICHANGED: the window is laid out by FitCanvas, not by the suggested rectangle
             {
-                RequestLayoutRefresh();
+                if (!dockDpiQueued && IsHandleCreated && !GameMode.On)
+                {
+                    dockDpiQueued = true;
+                    BeginInvoke(new Action(delegate {
+                        dockDpiQueued = false;
+                        if (IsDisposed || GameMode.On || sessionPaused || Fullscreen.StepAside || !ShowDockOn) return;
+                        if (Math.Abs(Sc - Dpi.Of(DockScreen)) < .001f) return;
+                        FitCanvas();
+                        ReserveBottom();
+                        Redraw();
+                    }));
+                }
                 return;
             }
             if (m.Msg == 0x0312) { int id = m.WParam.ToInt32(); if(id==HK_FLASH){FlashPanel.Toggle();return;} if (id == HK_TOGGLE) { if (kbIndex >= 0) KbExit(); else KbEnter(); } else KbKey(id); return; }
@@ -2086,6 +2067,12 @@ if (!File.Exists(FeatureShortcuts.SettingsLnk) || !File.Exists(FeatureShortcuts.
         {
             e.TextColor = e.Item.Enabled ? Fore : Dim;
             base.OnRenderItemText(e);
+        }
+
+        protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
+        {
+            e.ArrowColor = e.Item.Enabled ? Fore : Dim;
+            base.OnRenderArrow(e);
         }
 
         protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)

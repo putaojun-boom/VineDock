@@ -149,7 +149,7 @@ namespace VineDock
         }
 
         // True when no pixel is visible (an icon the shell "loaded" but that would paint as an empty tile).
-        public static bool IsBlank(Bitmap b)
+        public static unsafe bool IsBlank(Bitmap b)
         {
             if (b == null) return true;
             try
@@ -157,24 +157,33 @@ namespace VineDock
                 BitmapData d = b.LockBits(new Rectangle(0, 0, b.Width, b.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
                 try
                 {
-                    int n = Math.Abs(d.Stride) * b.Height; var buf = new byte[n];
-                    Marshal.Copy(d.Scan0, buf, 0, n);
-                    for (int y = 0; y < b.Height; y++)
-                        for (int x = 0; x < b.Width; x++)
-                            if (buf[y * Math.Abs(d.Stride) + x * 4 + 3] > 8) return false;
+                    for (int y = 0; y < d.Height; y++)
+                    {
+                        byte* row = (byte*)d.Scan0 + y * d.Stride;
+                        for (int x = 0; x < d.Width; x++)
+                            if (row[x * 4 + 3] > 8) return false;
+                    }
                     return true;
                 }
                 finally { b.UnlockBits(d); }
             }
-            catch { return false; }
+            catch (ArgumentException) { return true; }
+            catch (ObjectDisposedException) { return true; }
+            catch (ExternalException) { return true; }
+            catch (InvalidOperationException) { return true; }
+        }
+
+        internal static string Initial(string name)
+        {
+            return string.IsNullOrWhiteSpace(name) ? "?" :
+                System.Globalization.StringInfo.GetNextTextElement(name.Trim()).ToUpperInvariant();
         }
 
         // Never-blank fallback: rounded gradient tile with the app's initial.
         public static Bitmap Generic(string name, int size)
         {
             var bmp = new Bitmap(size, size, PixelFormat.Format32bppPArgb);
-            string ini = string.IsNullOrEmpty(name) ? "?" : name.Trim().Substring(0, 1).ToUpperInvariant();
-            if (ini.Length == 0) ini = "?";
+            string ini = Initial(name);
             using (Graphics g = Graphics.FromImage(bmp))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;

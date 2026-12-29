@@ -268,7 +268,7 @@ namespace VineWidget
         }
 
         // Width of the same shelf card snapped to a whole number of columns, in physical pixels.
-        public int ShelfCardWidth(string id, int physicalWidth)
+        public int ShelfCardWidth(string id, int physicalWidth, float dpi)
         {
             if (!IsShelfCard(id)) return 0;
             // Both shelves are single-column lists now, so there is no tile grid to snap to:
@@ -277,7 +277,6 @@ namespace VineWidget
                 if (string.Equals(cards[i].Def.Id, id, StringComparison.OrdinalIgnoreCase) &&
                     ShelfKind(cards[i].Def.Kind))
                     return 0;
-            float dpi = Math.Max(0.01f, DpiScale);
             int cols = ShelfColsForWidth(physicalWidth / dpi);
             return (int)Math.Round(ShelfExactWidth(cols) * dpi);
         }
@@ -288,7 +287,7 @@ namespace VineWidget
             return Math.Min(requested, Math.Max(60, workHeight - 24));
         }
 
-        public int ShelfCardHeight(string id, int physicalWidth)
+        public int ShelfCardHeight(string id, int physicalWidth, float dpi, int workHeight)
         {
             for (int i = 0; i < cards.Count; i++)
             {
@@ -297,7 +296,6 @@ namespace VineWidget
                 if (!ShelfKind(card.Def.Kind)) return 0;
                 int count = VineDock.ShelfPanel.WidgetItems(ShelfIndex(card.Def)).Count;
                 if (count <= 0 && ShelfIndex(card.Def) != DocsShelf) return 0;
-                float dpi = Math.Max(0.01f, DpiScale);
                 float cardWidth = Math.Max(1f, physicalWidth / dpi);
                 // 1.6.14: when the fit pass shrank the desktop, the content height has to be
                 // scaled too — otherwise the next desktop scan grows the shelf back to its
@@ -308,7 +306,7 @@ namespace VineWidget
                 // height left the body short by exactly the header on every shrunken
                 // desktop, which is why the last Desktop group was always cut off.
                 float planned = PlanShelfForCard(card.Def, count, cardWidth).Height;
-                return ShelfHeightPixels(planned, dpi, shrink, Screen.PrimaryScreen.WorkingArea.Height);
+                return ShelfHeightPixels(planned, dpi, shrink, workHeight);
             }
             return 0;
         }
@@ -351,7 +349,7 @@ namespace VineWidget
             WidgetCardWindow window;
             if (!cardWindows.TryGetValue(id, out window) || window.IsDisposed) return;
             if (!IsShelfCard(id)) return;
-            int h = ShelfCardHeight(id, window.Width);
+            int h = ShelfCardHeight(id, window.Width, window.DpiScale, window.CardWork.Height);
             if (h <= 0 || h == window.Height) return;
             // 1.0.1: height changes can now happen from the rows-per-page setting,
             // folding and desktop scans. Run the full sync so automatic columns are
@@ -388,7 +386,7 @@ namespace VineWidget
             // desktop renders the same composition smaller instead of keeping 4K cards.
             float ui = Config.UiScale();
             HashSet<string> live = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            Rectangle work = Screen.PrimaryScreen.WorkingArea;
+            var home = new CardDisplay { Work=Bounds, Dpi=DpiScale };
             List<Rectangle> placedRects = new List<Rectangle>();
             bool autoColumn=UseAutoColumn();
             for (int i = 0; i < cards.Count; i++)
@@ -397,30 +395,32 @@ namespace VineWidget
                 string id = card.Def.Id;
                 live.Add(id);
                 RectangleF hit = card.Hit.Width > 0f ? card.Hit : card.Rect;
-                float dpi = Math.Max(0.01f, DpiScale);
+                string location = Config.FreeLayout ? Config.Get("card-pos-" + id,"") : "";
+                CardDisplay display = home.Resolve(location, ui);
+                Rectangle work = display.Work;
+                float dpi = display.Dpi;
+                float ratio = dpi / home.Dpi;
                 // The flip clock is a wide 2:1 board. It stays hand-resizable down to a
                 // compact 240x120 logical footprint; the pin locks it when the user wants.
                 bool compactClock = card.Def.Kind == WidgetKind.Clock;
-                bool handPlaced = Config.FreeLayout && handUsable && Config.Get("card-pos-" + id, "").Length > 0;
+                bool handPlaced = location.Length > 0 && !display.Missing && (handUsable || work != home.Work);
                 // 1.6.13: when the fit pass shrank the rails, the card must keep exactly the
                 // size the fit decided. Growing it back to its saved size or to a minimum is
                 // what would make it overlap the next card on a small desktop.
                 bool shrunk = !handPlaced && lastFit < 0.999f;
                 int minWidth = shrunk ? 24 : (int)Math.Round((compactClock ? 240f : Config.MinCardW) * dpi * ui);
                 int minHeight = shrunk ? 24 : (int)Math.Round((compactClock ? 120f : Config.MinCardH) * dpi * ui);
-                int width = Math.Max(minWidth, (int)Math.Round(hit.Width * factor));
-                int height = Math.Max(minHeight, (int)Math.Round(hit.Height * factor));
-                int baseWidth = minWidth;
-                int baseHeight = minHeight;
+                int width = Math.Max(minWidth, (int)Math.Round(hit.Width * factor * ratio));
+                int height = Math.Max(minHeight, (int)Math.Round(hit.Height * factor * ratio));
+
                 SizeF savedSize = shrunk ? SizeF.Empty : Config.CardSize(id, SizeF.Empty);
                 if (savedSize.Width > 0f && savedSize.Height > 0f)
                 {
                     // Saved sizes are logical and scale with the global "组件大小"
                     // slider, so enlarging the slider still enlarges a hand-resized card.
-                    // Saved sizes are 100%-physical pixels, so the slider scales them
-                    // directly; multiplying by DPI again double-scaled on 150% screens.
-                    width = (int)Math.Round(savedSize.Width * scale * ui);
-                    height = (int)Math.Round(savedSize.Height * scale * ui);
+                    // Only apply the difference between the board and card displays.
+                    width = (int)Math.Round(savedSize.Width * scale * ui * ratio);
+                    height = (int)Math.Round(savedSize.Height * scale * ui * ratio);
                     width = Math.Max(width, minWidth);
                     height = Math.Max(height, minHeight);
                 }
@@ -430,7 +430,7 @@ namespace VineWidget
                     // Row metrics come from the rendered card width. UiScale has
                     // already been applied to that width and to the saved position.
                     // Reuse the scan/resize path so a relayout cannot shrink the list twice.
-                    int contentHeight = ShelfCardHeight(id, width);
+                    int contentHeight = ShelfCardHeight(id, width, dpi, work.Height);
                     if (contentHeight > 0) height = contentHeight;
                 }
                 height = Math.Min(height, Math.Max(60, work.Height - 24));
@@ -439,37 +439,8 @@ namespace VineWidget
                     Bounds.Y + (int)Math.Round(hit.Y * factor),
                     width,
                     height);
-                // Hand layout restores the saved spot, converted from design pixels to the
-                // screen by the same factor the sizes use; arrange mode always takes the grid
-                // coordinates computed above, otherwise the saved spots pinned every card
-                // and the "排列模式" switch looked dead.
-                if (Config.FreeLayout && handUsable && Config.Get("card-pos-" + id, "").Length > 0)
-                {
-                    Point stored = Config.CardPosition(id, Point.Empty);
-                    bounds.Location = new Point(
-                        (int)Math.Round(stored.X * ui),
-                        (int)Math.Round(stored.Y * ui));
-                }
-                // Never leave a card stranded outside the primary working area after
-                // a monitor or scale change. The user can drag it again afterwards.
-                if (bounds.Right < work.Left + 24 || bounds.Left > work.Right - 24 ||
-                    bounds.Bottom < work.Top + 24 || bounds.Top > work.Bottom - 24)
-                {
-                    bounds.Location = new Point(
-                        Bounds.X + (int)Math.Round(hit.X * factor),
-                        Bounds.Y + (int)Math.Round(hit.Y * factor));
-                    Config.Set("card-pos-" + id, "");
-                }
-                // A column-snapped shelf can be a little wider than the card the user placed;
-                // slide it back so the last column is never half off the screen.
-                if (bounds.Right > work.Right - 8)
-                    bounds.X = Math.Max(work.Left + 8, work.Right - 8 - bounds.Width);
-                if (bounds.Bottom > work.Bottom - 8)
-                    bounds.Y = Math.Max(work.Top + 8, work.Bottom - 8 - bounds.Height);
-                // 1.6.13: the top/left edge needs the same guard; a smaller monitor used to
-                // leave cards hanging above the menu bar or off the left bezel.
-                if (bounds.Left < work.Left + 8) bounds.X = work.Left + 8;
-                if (bounds.Top < work.Top + 8) bounds.Y = work.Top + 8;
+                if (handPlaced) bounds.Location = display.Position;
+                bounds = CardDisplay.Fit(bounds,work);
                 // Saved spots are pixels, so after a monitor or scale change they can land on
                 // top of each other. Nudge only the cards that really collide, and only on the
                 // pass that follows such a change, so a deliberate overlap the user made is
@@ -498,7 +469,7 @@ namespace VineWidget
                         bounds.Y = probe.Y;
                         if (bounds.Bottom > work.Bottom - 8)
                             bounds.Y = Math.Max(work.Top + 8, work.Bottom - 8 - bounds.Height);
-                        if (Config.FreeLayout && handUsable) Config.StorePosition(id, bounds.Location);
+                        if (work == home.Work && handUsable) Config.StorePosition(id, bounds.Location, Screen.PrimaryScreen);
                         Config.Log("WIDGET de-overlap " + id + " -> " + bounds.X + "," + bounds.Y);
                     }
                 }
@@ -507,22 +478,23 @@ namespace VineWidget
                 placedRects.Add(bounds);
 
                 WidgetCardWindow window;
+                var minimum = new Size(Math.Min(minWidth,width),Math.Min(minHeight,height));
                 if (!cardWindows.TryGetValue(id, out window) || window.IsDisposed)
                 {
                     window = new WidgetCardWindow(this, card.Def, bounds);
-                    window.SetMinimumSize(new Size(baseWidth, baseHeight));
+                    window.SetMinimumSize(minimum);
                     cardWindows[id] = window;
                     if (Visible) window.Show();
                     // Round-trip conversion and temporary work-area clamping must not
                     // overwrite an existing hand placement when a card window is created.
                     // Auto-fit positions are transient. A saved coordinate would turn the next
                     // metrics pass into manual layout with larger unscaled card heights.
-                    if (!autoColumn && SeedCardPosition(Config.FreeLayout,handUsable,handPlaced))
-                        Config.StorePosition(id, bounds.Location);
+                    if (!autoColumn && !display.Missing && SeedCardPosition(Config.FreeLayout,handUsable,handPlaced))
+                        Config.StorePosition(id, bounds.Location, Screen.PrimaryScreen);
                 }
                 else
                 {
-                    window.SetMinimumSize(new Size(baseWidth, baseHeight));
+                    window.SetMinimumSize(minimum);
                     window.Place(bounds);
                     if (Visible && !window.Visible) window.Show();
                 }
@@ -541,7 +513,7 @@ namespace VineWidget
                 }
             }
             if (!autoColumn && Config.FreeLayout && handUsable)
-                GuardShelfHandOverlap(work, factor);
+                GuardShelfHandOverlap(factor);
             metricsMoved = false;
         }
 
@@ -551,7 +523,7 @@ namespace VineWidget
         // over 「工作收纳框」. Shift only the cards below a content-sized shelf and only
         // when they really collide; the shift stays in memory so the saved layout is not
         // rewritten by a mere render, unless the user later drags the card itself.
-        void GuardShelfHandOverlap(Rectangle work, float factor)
+        void GuardShelfHandOverlap(float factor)
         {
             int gap = Math.Max(8, (int)Math.Round(GridGap * 2f * factor));
             List<KeyValuePair<string, Rectangle>> items = new List<KeyValuePair<string, Rectangle>>();
@@ -559,7 +531,7 @@ namespace VineWidget
             {
                 if (pair.Value == null || pair.Value.IsDisposed) continue;
                 if (Config.Get("card-pos-" + pair.Key, "").Length == 0) continue;
-                items.Add(new KeyValuePair<string, Rectangle>(pair.Key, pair.Value.Bounds));
+                items.Add(new KeyValuePair<string, Rectangle>(pair.Key, pair.Value.RestBounds));
             }
             if (items.Count < 2) return;
             items.Sort(delegate(KeyValuePair<string, Rectangle> a, KeyValuePair<string, Rectangle> b)
@@ -577,11 +549,13 @@ namespace VineWidget
                     if (!IsShelfCard(aId)) continue;
                     // Empty work shelf keeps its saved size; docs and populated shelves
                     // have a content height that can grow past the next card.
-                    if (ShelfCardHeight(aId, a.Width) <= 0) continue;
+                    WidgetCardWindow shelf = cardWindows[aId];
+                    Rectangle work = shelf.CardWork;
+                    if (ShelfCardHeight(aId, a.Width, shelf.DpiScale, work.Height) <= 0) continue;
                     for (int j = i + 1; j < items.Count; j++)
                     {
                         Rectangle b = items[j].Value;
-                        if (b.Left >= a.Right || b.Right <= a.Left) continue;
+                        if (b.Left >= a.Right || b.Right <= a.Left || !work.IntersectsWith(b)) continue;
                         if (b.Top < a.Top) continue;
                         if (b.Top >= a.Bottom + gap) continue;
                         int wantedTop = a.Bottom + gap;

@@ -80,8 +80,6 @@ namespace VineDock
             internal RectangleF TopLeft, TopRight, Island, Dock, Clock, Calendar, ShelfWork, ShelfDocs;
         }
 
-        internal static float S(float v, int scalePercent) { return v * Math.Max(0.5f, scalePercent / 100f); }
-
         internal static SceneLayout Measure(int w, int h, int scalePercent, ThemePreviewLayout l)
         {
             float k = Math.Max(0.5f, scalePercent / 100f);

@@ -5,8 +5,8 @@ using System.Drawing.Imaging;
 namespace VineDock {
     static class BarInk {
         // One alpha step keeps empty parts of a layered window available for mouse input.
-        internal static void ClearRail(Graphics g,float width){
-            using(var touch=new SolidBrush(Color.FromArgb(1,0,0,0)))g.FillRectangle(touch,0,0,width,30);
+        internal static void ClearRail(Graphics g,float width,float height){
+            using(var touch=new SolidBrush(Color.FromArgb(1,0,0,0)))g.FillRectangle(touch,0,0,width,height);
         }
         // Blend a one-pixel opposite-tone edge behind strong glyphs only.
         // The cutoff exceeds any generated halo, avoiding feedback in the same pass.

@@ -90,7 +90,17 @@ namespace VineDock
         static void ShowSettingsCore(string page)
         {
             Program.Log("SET new"); Program.Mark = "SET new"; if (instance == null || instance.IsDisposed) instance = new SettingsForm(); Program.Log("SET ctor done");
-            if (instance.Visible) { if (page != null) instance.GoTo(page, true); instance.WindowState = FormWindowState.Normal; KeepOnScreen(instance); instance.Activate(); return; }
+            if (instance.Visible)
+            {
+                // Restore before navigation: a minimized form has a zero-sized client area.
+                if (instance.WindowState == FormWindowState.Minimized)
+                    instance.WindowState = FormWindowState.Normal;
+                if (instance.WindowState == FormWindowState.Normal) KeepOnScreen(instance);
+                instance.SyncShowMetrics();
+                if (page != null) instance.GoTo(page, true);
+                instance.Activate();
+                return;
+            }
             // 1.0.4: every show-ready step runs while the window is still invisible and natively
             // layered at alpha 0: final monitor metrics, final ClientSize/K, final page layout,
             // final centered Bounds, then handle creation on that monitor. WinForms auto-scaling
@@ -212,8 +222,7 @@ namespace VineDock
         {
             base.OnFormClosed(e);
             // Settings owns the largest transient bitmaps in the app; release them before returning to idle.
-            MemTrim.Now(true);
-            MemTrim.TrimWorkingSet();
+            MemTrim.Soon(1000);
         }
 
         readonly SetSide side = new SetSide();
@@ -385,21 +394,43 @@ namespace VineDock
             };
         }
 
-        // PMv2: moving the window to a monitor with another scale factor must refresh the
-        // type scale and the cached sidebar bitmap. Nothing here looks at screen resolution.
+        // WinForms on .NET Framework does not always raise DpiChanged for a
+        // manifest-aware application. Use the native message as the single source
+        // of the destination DPI and let this manually laid out form own its bounds.
+        const int WmDpiChanged = 0x02E0;
+        Screen destinationScreen;
+        int windowDpi;
+        string dpiScreen;
+
         protected override void OnDpiChanged(DpiChangedEventArgs e)
         {
             base.OnDpiChanged(e);
+            if (destinationScreen != null) e.Cancel = true; // no automatic second scale pass
+        }
+
+        void ChangeMonitor(ref Message message)
+        {
+            int dpi = (int)(message.WParam.ToInt64() & 0xffff);
+            var rect = (Win32.RECT)Marshal.PtrToStructure(message.LParam, typeof(Win32.RECT));
+            var suggested = Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom);
+            if (dpi <= 0 || suggested.Width <= 0 || suggested.Height <= 0)
+            {
+                base.WndProc(ref message);
+                return;
+            }
+
+            if (blockTimer != null) blockTimer.Stop();
+            windowDpi = dpi;
+            destinationScreen = Screen.FromRectangle(suggested);
+            dpiScreen = destinationScreen.DeviceName;
             try
             {
-                SetUi.UpdateFontScale(Screen.FromControl(this));
-                search.Font = SetFont.Body();
-                side.Invalidate(true);
-                ForceBlockScale();
-                GoTo(current, false);
-                Invalidate(true);
+                base.WndProc(ref message);
+                if (WindowState == FormWindowState.Normal && Bounds != suggested)
+                    Bounds = suggested;
             }
-            catch (Exception ex) { Program.Log("SET dpi-change: " + ex.Message); }
+            finally { destinationScreen = null; }
+            if (CanMeasure) SyncShowMetrics(true);
         }
 
         // Fallback for environments where the application message filter does not see
@@ -424,7 +455,7 @@ namespace VineDock
             side.All.Add(new SetSide.Item {Key="controls",Name="控制中心",Glyph="\uE9F5",Keywords="截屏 截图 录屏 热点 快捷按钮"});
             side.All.Add(new SetSide.Item {Key="dock",Name="程序坞",Glyph="\uE7F4",Keywords="Dock 屏幕 显示器 放大 大小 图标 任务栏 锁定 布局 保存 桌面整理 显示桌面 返回桌面 回桌面 最小化"});
             side.All.Add(new SetSide.Item {Key="launchpad",Name="启动台",Glyph="\uE80F",Keywords="排序 显示方式 网格"});
-            side.All.Add(new SetSide.Item {Key="island",Name="灵动岛",Glyph="\uE768",Keywords="电量 音量 蓝牙 传输 倒计时 专注 歌词 音乐 日程 提醒 暂存 文件 下载"});
+            side.All.Add(new SetSide.Item {Key="island",Name="灵动岛",Glyph="\uE768",Keywords="电量 音量 蓝牙 传输 倒计时 专注 歌词 音乐 日程 提醒 暂存 文件 下载 微信 WeChat Outlook 邮箱 邮件 通知 来电 通话 视频 语音"});
             side.All.Add(new SetSide.Item {Key="widgets",Name="小组件",Glyph="\uECA5",Keywords="时钟 日历 文件夹 收纳框 常用文档"});
             side.All.Add(new SetSide.Item {Divider=true});
             side.All.Add(new SetSide.Item {Key="backup",Name="备份与关于",Glyph="\uE895",Keywords="恢复 导出 导入 配置 版本 日志 诊断 布局 预览 脱敏 隐私 自检 修复"});
@@ -614,7 +645,7 @@ namespace VineDock
         {
             if (!IsHandleCreated) return;
             Blur.Disable(Handle); // opaque charcoal like System Settings
-            int dark = SetUi.WantDark() ? 1 : 0; // DWMWA_USE_IMMERSIVE_DARK_MODE: caption follows the theme
+            int dark = SetUi.Dark ? 1 : 0; // DWMWA_USE_IMMERSIVE_DARK_MODE: caption follows the theme
             try
             {
                 DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int));
@@ -627,9 +658,11 @@ namespace VineDock
             catch { }
         }
 
-        public void ApplyTheme(string theme)
+        void ApplyPalette(string theme)
         {
+            EndSnap();
             SetUi.Apply(theme);
+            lastSystemDark = SetUi.Dark;
             BackColor = SetUi.Content;
             searchHost.BackColor = SetUi.Side;
             search.BackColor = SetUi.SearchFill;
@@ -637,17 +670,51 @@ namespace VineDock
             side.BackColor = SetUi.Side;
             viewport.BackColor = SetUi.Content;
             body.BackColor = SetUi.Content;
+        }
+
+        void PresentPalette()
+        {
+            // Change the non-client frame only once every client control has its new colours.
+            side.Invalidate(); // a new accent may reuse the previous sidebar background
             ApplyBackdrop();
-            BuildPage(current);
-            searchHost.Invalidate();
-            side.Invalidate();
-            Invalidate(true);
+            Refresh();
+        }
+
+        public void ApplyTheme(string theme)
+        {
+            // Scheduled themes and presets can add or remove rows. Do not expose
+            // an empty viewport while replacing those controls.
+            bool hold = viewport.Visible && viewport.IsHandleCreated;
+            if (hold) SendMessage(viewport.Handle, 0x000B, IntPtr.Zero, IntPtr.Zero);
+            try
+            {
+                ApplyPalette(theme);
+                BuildPage(current);
+            }
+            finally
+            {
+                if (hold && viewport.IsHandleCreated)
+                    SendMessage(viewport.Handle, 0x000B, (IntPtr)1, IntPtr.Zero);
+            }
+            PresentPalette();
         }
 
         public static void ReapplyTheme()
         {
+            RefreshDesktopTheme();
+            var form = instance;
+            if (form != null && !form.IsDisposed && form.IsHandleCreated)
+                form.OnUi(delegate { if (!form.IsDisposed) form.ApplyTheme(SetUi.ThemeSetting()); });
+        }
+
+        static void RefreshDesktopTheme()
+        {
             bool wasLight = Theme.Light;
+            string previous = Theme.Current;
             Theme.Refresh();
+            // Theme.Changed handles actual palette changes. Material and accent edits
+            // can leave the theme id unchanged and still need one widget repaint.
+            if (previous == Theme.Current && wasLight == Theme.Light) VineWidgetTheme.Repaint();
             IslandForm.SyncAppearance();
             if (wasLight != Theme.Light)
             {
@@ -657,38 +724,65 @@ namespace VineDock
                     if (DockForm.Instance != null)
                     {
                         IconPack.Reset();
-                        MissionControl.ResetIcons();
+                        MissionControl.IconsChanged();
                         DockForm.Instance.RefreshIcons();
                     }
                 }
                 catch { }
             }
-            if (instance != null && !instance.IsDisposed && instance.IsHandleCreated)
-                instance.BeginInvoke((Action)(() => instance.ApplyTheme(SetUi.ThemeSetting()))); // after the clicked row's handler returns
+        }
+
+        FormWindowState layoutState;
+        Timer blockTimer;
+
+        bool CanMeasure
+        {
+            get { return WindowState != FormWindowState.Minimized && ClientSize.Width > 0 && ClientSize.Height > 0; }
         }
 
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
-            if (side == null || viewport == null || searchHost==null || search==null || Width < 100) return;
-            ShellLayout();
-            if (Visible) ScheduleBlock();
+            if (side == null || viewport == null || searchHost == null || search == null) return;
+            if (blockTimer != null) blockTimer.Stop();
+            if (destinationScreen != null) return;
+            if (!CanMeasure)
+            {
+                // Windows reports 0 x 0 on minimize. Keep the last real page and
+                // cancel any pending measurement from a resize just before it.
+                layoutState = FormWindowState.Minimized;
+                return;
+            }
+
+            bool transition = layoutState != WindowState;
+            layoutState = WindowState;
+            if (transition && Visible && IsHandleCreated)
+            {
+                // A restore or maximize is a discrete size change. The first paint
+                // must already use the destination monitor and client dimensions.
+                SyncShowMetrics();
+            }
+            else
+            {
+                ShellLayout();
+                if (Visible) ScheduleBlock();
+            }
             Invalidate();
         }
 
-        // 1.6.25: the Settings surface shrinks and grows as one block. K follows the smaller of the two
-        // axis ratios, so a narrow window scales down the type, the rows and the cards by the same
-        // amount instead of clipping the bottom of the page. Rebuilding is debounced because every
-        // rebuild re-creates the page's rows at the new pitch.
-        Timer blockTimer;
+        // Only continuous, ordinary resizes need the expensive page rebuild deferred.
         void ScheduleBlock()
         {
             if (blockTimer == null)
             {
                 blockTimer = new Timer { Interval = 160 };
-                blockTimer.Tick += (s, e) => { blockTimer.Stop(); ApplyBlock(true); };
+                blockTimer.Tick += delegate
+                {
+                    blockTimer.Stop();
+                    if (CanMeasure && Math.Abs(BlockFor(ClientSize.Width, ClientSize.Height) - SetMetrics.K) >= .015f)
+                        SyncShowMetrics();
+                };
             }
-            blockTimer.Stop();
             blockTimer.Start();
         }
 
@@ -703,35 +797,33 @@ namespace VineDock
         // Sets K without touching the page — used before a page is built (headless shots, first show).
         public void ForceBlockScale()
         {
+            if (!CanMeasure) return;
             SetMetrics.K = BlockFor(ClientSize.Width, ClientSize.Height);
             ShellLayout();
         }
 
-        // 1.0.9: K, FontScale and the built page must describe the same final client box before
-        // the first visible frame. Rebuild only when the show pipeline changed either value and
-        // cancel any resize debounce that was armed while the window was still hidden.
-        void SyncShowMetrics()
+        // Use the same measurement path for first show, restore and monitor changes.
+        // No rebuild on a same-size restore: keep scroll position and input state.
+        void SyncShowMetrics(bool dpiChanged = false)
         {
-            float oldFont = SetUi.FontScale;
-            float oldK = SetMetrics.K;
-            SetUi.UpdateFontScale(IsHandleCreated ? Screen.FromControl(this) : Screen.FromPoint(Cursor.Position));
-            float newK = BlockFor(ClientSize.Width, ClientSize.Height);
-            bool fontChanged = Math.Abs(SetUi.FontScale - oldFont) >= 0.0001f;
-            bool kChanged = Math.Abs(newK - oldK) >= 0.0001f;
-            if (kChanged) { SetMetrics.K = newK; ShellLayout(); }
-            if (fontChanged || kChanged)
-            {
-                search.Font = SetFont.Body();
-                side.Invalidate(true);
-                GoTo(current, false);
-                Invalidate(true);
-            }
             if (blockTimer != null) blockTimer.Stop();
+            if (!CanMeasure) return;
+            float previousFont = SetUi.FontScale;
+            float previousScale = SetMetrics.K;
+            Screen monitor = IsHandleCreated ? Screen.FromControl(this) : Screen.FromPoint(Cursor.Position);
+            if (!dpiChanged && dpiScreen != monitor.DeviceName) windowDpi = 0;
+            SetUi.UpdateFontScale(monitor, windowDpi);
+            SetMetrics.K = BlockFor(ClientSize.Width, ClientSize.Height);
+            bool rebuild = dpiChanged || Math.Abs(SetUi.FontScale - previousFont) >= .0001f
+                || Math.Abs(SetMetrics.K - previousScale) >= .0001f;
+            if (rebuild) search.Font = SetFont.Body();
+            ShellLayout();
+            if (!rebuild) return;
+            side.Invalidate(true);
+            GoTo(current, false);
+            Invalidate(true);
         }
 
-        // The two shell panes derive from K and the client size; every path that changes either one
-        // must come through here, otherwise the sidebar keeps an old width and the content pane runs
-        // past the window edge.
         void ShellLayout()
         {
             if (side == null || viewport == null || searchHost==null || search==null || Width < 100) return;
@@ -743,28 +835,10 @@ namespace VineDock
             viewport.SetBounds(SW, TH, Math.Max(200, Width - SW - Grip), Height - TH - Grip);
         }
 
-        void ApplyBlock(bool rebuild)
-        {
-            float k = BlockFor(ClientSize.Width, ClientSize.Height);
-            if (Math.Abs(k - SetMetrics.K) < 0.015f) return;
-            SetMetrics.K = k;
-            search.Font = SetFont.Body();
-            side.Invalidate(true);
-            ShellLayout();
-            if (!rebuild) return;
-            string cur = current;
-
-            BuildPage(cur);
-            Relayout();
-            ApplyScroll();
-            Invalidate(true);
-        }
-
         [StructLayout(LayoutKind.Sequential)] struct WINPOS { public IntPtr hwnd, after; public int x, y, cx, cy; public uint flags; }
         [StructLayout(LayoutKind.Sequential)] struct MINMAX { public Point ptReserved; public Size ptMaxSize; public Point ptMaxPosition; public Size ptMinTrackSize; public Size ptMaxTrackSize; }
 
         // The screen's work area, minus the dock when it sits at the bottom: Settings never covers the dock.
-        Rectangle Avail() { return Avail(Screen.FromControl(this)); }
         Rectangle Avail(Screen scr)
         {
             Rectangle wa = scr.WorkingArea;
@@ -779,14 +853,21 @@ namespace VineDock
 
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == WmDpiChanged && m.LParam != IntPtr.Zero && destinationScreen == null)
+            {
+                ChangeMonitor(ref m);
+                return;
+            }
             if (m.Msg == 0x0046 && WindowState == FormWindowState.Normal) // WM_WINDOWPOSCHANGING: stay above the dock
             {
                 var wp = (WINPOS)Marshal.PtrToStructure(m.LParam, typeof(WINPOS));
                 if ((wp.flags & 0x0002) == 0 || (wp.flags & 0x0001) == 0) // not both NOMOVE and NOSIZE
                 {
-                    Rectangle av = Avail();
                     int x = wp.x, y = wp.y, cx = wp.cx, cy = wp.cy;
                     if ((wp.flags & 0x0001) != 0) { cx = Width; cy = Height; } // NOSIZE: keep the current size
+                    if ((wp.flags & 0x0002) != 0) { x = Left; y = Top; }
+                    // Screen.FromControl still references the old display during a move.
+                    Rectangle av = Avail(destinationScreen ?? Screen.FromRectangle(new Rectangle(x, y, cx, cy)));
                     if (cy > av.Height) cy = av.Height;
                     if (cx > av.Width) cx = av.Width;
                     if (y + cy > av.Bottom) y = av.Bottom - cy;
@@ -802,7 +883,8 @@ namespace VineDock
             if (m.Msg == 0x0024) // WM_GETMINMAXINFO: maximizing fills the area above the dock, not the screen
             {
                 base.WndProc(ref m);
-                Rectangle av = Avail(), mon = Screen.FromControl(this).Bounds;
+                Screen display = destinationScreen ?? Screen.FromControl(this);
+                Rectangle av = Avail(display), mon = display.Bounds;
                 // 1.6.24: the settings surface is drawn at a fixed pixel scale (its rows, column width and
                 // side bar do not grow with the window), so filling a 3840-wide work area left a 300 px
                 // side bar and a 1080 px column floating in empty glass. Cap the maximized size at 1.5x the
@@ -972,21 +1054,26 @@ namespace VineDock
         {
             EndSnap();
             int w = body.Width, h = body.Height;
-            if (NoSnap || w < 1 || h <= viewport.Height || h > 14000) return;
+            // A full-page snapshot and DrawToBitmap's temporary surface coexist.
+            // Let the existing live-scroll path handle unusually large pages.
+            if (NoSnap || w < 1 || h <= viewport.Height || h > 14000 || (long)w*h > 8388608) return;
+            Bitmap bmp = null;
             try
             {
-                var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
                 // DrawToBitmap leaves the glass sheet's translucent pixels transparent. Pre-fill with
                 // the page colour so the snapshot itself is opaque and the gliding layer has no holes.
                 using (var g = Graphics.FromImage(bmp)) g.Clear(SetUi.Content);
                 body.DrawToBitmap(bmp, new Rectangle(0, 0, w, h));
                 snap = new SnapView { Bmp = bmp, Off = scroll, Bounds = viewport.ClientRectangle };
+                bmp = null; // SnapView owns it now.
                 snap.MouseDown += (s, e) => { scrollTarget = scroll; if (vsync != null) vsync.Sleep(); EndSnap(); }; // a click stops the glide and frees the controls
                 viewport.Controls.Add(snap);
                 snap.BringToFront();
                 snap.Update();
             }
             catch { EndSnap(); }
+            finally { if (bmp != null) bmp.Dispose(); }
         }
 
         void EndSnap()
@@ -1319,9 +1406,9 @@ namespace VineDock
             },"保存设置失败");
         }
 
-        void StyleNumber(SetCard card,string key,string label,int def,int delta,int min,int max,string unit)
+        SetRow StyleNumber(SetCard card,string key,string label,int def,int delta,int min,int max,string unit)
         {
-            StepperRow(card,label,Appearance.Read(key,def,min,max),delta,min,max,n=>n.ToString("0")+unit,n=>{
+            return StepperRow(card,label,Appearance.Read(key,def,min,max),delta,min,max,n=>n.ToString("0")+unit,n=>{
                 SetCfg.Set(key,((int)n).ToString(),false);
                 Appearance.Load();
                 if (key.EndsWith("-hour")) BeginInvoke((Action)RefreshAppearance);
@@ -1334,7 +1421,7 @@ namespace VineDock
             return mode==1?"system":mode==2?"schedule":VineWidgetTheme.ToDock(displayed);
         }
 
-        void AppearanceControls()
+        void AppearanceControls(SetThemePicker picker, SetDockPreview preview)
         {
             var card=NewCard();
             var scenes=new[]{
@@ -1348,13 +1435,15 @@ namespace VineDock
                 OnUi(RefreshAppearance);return true;
             },"无法应用场景");
             string raw=SetCfg.Get("theme");
-            PickerRow(card,"主题切换",new[]{"手动选择","跟随系统","日间玻璃 · 夜间午夜"},raw=="system"?1:raw=="schedule"?2:0,i=>{
+            var modeRow = PickerRow(card,"主题切换",new[]{"手动选择","跟随系统","日间玻璃 · 夜间午夜"},raw=="system"?1:raw=="schedule"?2:0,i=>{
                 SetCfg.Set("theme",SwitchMode(i,SetUi.ThemeId),false);
                 OnUi(RefreshAppearance);return true;
             },"切换失败");
+            var modePicker = (SetPicker)modeRow.Widget;
+            SetRow dayHour = null, nightHour = null;
             if(raw=="schedule"){
-                StyleNumber(card,"day-hour","日间开始",7,1,0,23,":00");
-                StyleNumber(card,"night-hour","夜间开始",20,1,0,23,":00");
+                dayHour = StyleNumber(card,"day-hour","日间开始",7,1,0,23,":00");
+                nightHour = StyleNumber(card,"night-hour","夜间开始",20,1,0,23,":00");
             }
             var colors=new[]{"#518BEB","#35A998","#9875DB","#F18068","#D96398","#C99344"};
             var swatches=new TableLayoutPanel {Width=SetMetrics.S(288),Height=SetMetrics.RowH-14,ColumnCount=colors.Length,RowCount=1};
@@ -1372,6 +1461,49 @@ namespace VineDock
                 MaxLength=7,Width=SetMetrics.S(160),Text="#"+(SetUi.Accent.ToArgb()&0xffffff).ToString("X6")};
             input.KeyDown+=(sender,e)=>{if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;ApplyAccent(input.Text);}};
             custom.SetWidget(input);card.Add(custom);
+
+            // The six standard themes share one layout. Keep its handles, keyboard
+            // focus, scroll offset and rendered thumbnails across palette changes.
+            picker.Picked = id =>
+            {
+                string before = SetCfg.Get("theme");
+                if (before == id && picker.Selected == id)
+                {
+                    if (preview.Trial != null) { preview.Trial = null; preview.Invalidate(); }
+                    return;
+                }
+                SetCfg.Set("theme", id, false);
+                if (SetCfg.Get("theme") != id) return;
+                ApplyPalette(id);
+                bool layout = picker.SelectTheme(id);
+                if (modePicker.Index != 0) modePicker.Index = 0;
+                if (dayHour != null)
+                {
+                    ((SetCard)modeRow.Parent).RemoveRows(dayHour, nightHour);
+                    dayHour = nightHour = null;
+                    layout = true;
+                }
+                if (modePicker.Expanded) modePicker.ShowOptions();
+                else if (layout) Relayout();
+                preview.Trial = null;
+                preview.BackColor = SetUi.Content;
+                foreach (Control control in flow)
+                    if (control is SetHead) control.ForeColor = SetUi.Text;
+                foreach (AccentSwatch swatch in swatches.Controls)
+                {
+                    Color ink = swatch.Ink;
+                    swatch.Chosen = ink.ToArgb() == SetUi.Accent.ToArgb();
+                }
+                input.BackColor = SetUi.Card;
+                input.ForeColor = SetUi.Text;
+                input.Text = "#" + (SetUi.Accent.ToArgb() & 0xffffff).ToString("X6");
+                PresentPalette();
+
+                // Paint the settings surface before starting desktop and icon work.
+                LiquidGlass.ClearCaches();
+                VineWidgetTheme.ApplyDockChoice(id);
+                RefreshDesktopTheme();
+            };
             Link(card,"应用自定义色值","保存",()=>ApplyAccent(input.Text));
 
             Toggle(card,"壁纸变化时自动匹配强调色",SetCfg.GetBool("auto-accent",false),enabled=>{
@@ -1793,18 +1925,18 @@ namespace VineDock
                     string theme = SetUi.ThemeId;
                     var themePicker = new SetThemePicker();
                     themePicker.Tag = "grid";
-                    themePicker.Preview = id => { desktopPreview.Trial=id; desktopPreview.Invalidate(); };
-                    themePicker.Selected=theme=="graphite"?"dark":theme=="snow"?"light":theme;
-                    themePicker.Picked = id =>
+                    themePicker.Preview = id =>
                     {
-                        SetCfg.Set("theme",id,false);
-                        OnUi(RefreshAppearance);
+                        if (desktopPreview.Trial == id) return;
+                        desktopPreview.Trial = id;
+                        desktopPreview.Invalidate();
                     };
+                    themePicker.Selected=theme=="graphite"?"dark":theme=="snow"?"light":theme;
                     Add(themePicker);
                     c=NewCard();
                     StyleChoice(c,"shelf-weight","收纳框文字",0,"标题加粗","常规","全部加粗");
                     StyleChoice(c,"wallpaper-contrast","混合背景描边",1,"柔和","增强");
-                    AppearanceControls();
+                    AppearanceControls(themePicker,desktopPreview);
 
                     c = NewCard();
                     {
@@ -2058,7 +2190,10 @@ namespace VineDock
                         PickerRow(c, "自动隐藏延迟", new[] { "0.3 秒", "0.6 秒", "0.9 秒", "1.2 秒" }, adi,
                             i => { if (DockForm.Instance != null) DockForm.Instance.SetAutoHideDelay(ad[i]); return true; }, "无法设置自动隐藏延迟");
                     }
-                    Toggle(c, "Show Launchpad button in Dock", DockForm.Instance.LaunchpadPinned, v => DockForm.Instance.SetLaunchpadButton(v));
+                    bool pinned = DockForm.Instance != null ? DockForm.Instance.LaunchpadPinned : !SetCfg.GetBool("launchpad-hidden", false);
+                    Toggle(c, "Show Launchpad button in Dock", pinned, v => {
+                        if (DockForm.Instance != null) DockForm.Instance.SetLaunchpadButton(v);
+                    });
                     Toggle(c, "Show Start icon in Dock", SetCfg.GetBool("show-start-icon", true), v => DockForm.Instance.SetStartIcon(v));
                     Toggle(c, "Minimize windows into the Dock (as thumbnails)", MinimizedDock.On, v => { SetCfg.SetBool("minimize-to-dock", v); if (!v) MinimizedDock.Prune(); DockForm.Instance.RebuildSoon(); });
                     Toggle(c, "Show window previews on hover", SetCfg.GetBool("window-previews", true), v => SetCfg.SetBool("window-previews", v));
@@ -2110,7 +2245,7 @@ namespace VineDock
                           for (int k = 0; k < scr.Length; k++) if (string.Equals(scr[k].DeviceName, cm, StringComparison.OrdinalIgnoreCase)) mi = k + 1;
                           var mo = new List<string> { Zh.T("Main display (default)") };
                           for (int k = 0; k < scr.Length; k++) mo.Add(scr[k].Primary ? Zh.F("Display {0} ({1}x{2}) - main", k + 1, scr[k].Bounds.Width, scr[k].Bounds.Height) : Zh.F("Display {0} ({1}x{2})", k + 1, scr[k].Bounds.Width, scr[k].Bounds.Height));
-                          PickerRow(c, "Menu bar display", mo.ToArray(), mi, i => { SetCfg.Set("bar-monitor", i == 0 ? "" : scr[i - 1].DeviceName, false); return true; }, Zh.T("Couldn't change the display.")); }
+                          PickerRow(c, "Menu bar display", mo.ToArray(), mi, i => { SetCfg.Set("bar-monitor", i == 0 ? "" : scr[i - 1].DeviceName, false); TopBar.ApplyScaleNow(); return true; }, Zh.T("Couldn't change the display.")); }
                         { int[] sp = { 0, 2, 4, 6, 8, 10, 14, 18, 24 }; string raw = SetCfg.Get("bar-spacing"); int cur = 6; if (!string.IsNullOrEmpty(raw)) int.TryParse(raw, out cur); int si = Array.IndexOf(sp, cur); if (si < 0) si = 3;
                           PickerRow(c, "Extra spacing between items", sp.Select(v => v == 0 ? Zh.T("No extra spacing") : v + " px").ToArray(), si, i => { SetCfg.Set("bar-spacing", sp[i].ToString(), false); return true; }, Zh.T("Couldn't change the spacing.")); }
                         Link(c, "Reset order", null, () => { SetCfg.Set("bar-order", string.Join(",", BarLayout.BarDefaultOrder), false); SetCfg.Set("bar-spacing", "6", false); BuildPage("menubar"); });
@@ -2199,11 +2334,32 @@ namespace VineDock
                     };
                     Link(c, "恢复默认", null, () =>
                     {
-                        IslandCfg.Reset();
+                        try { IslandCfg.Reset(); }
+                        catch (Exception ex)
+                        {
+                            MessageBox.Show(this, "未能恢复灵动岛默认设置。\n" + ex.Message, Brand.Name,
+                                            MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            return;
+                        }
                         IslandForm.ApplySettings();
                         BuildPage("island");
                     });
 
+                    Head("应用提醒");
+                    c=NewCard();
+                    Toggle(c,"微信消息与语音、视频来电",AppAlerts.ChatEnabled,v=>{
+                        SetCfg.SetBool(AppAlerts.ChatOption,v);
+                        IslandForm.SyncAppearance();
+                    });
+                    Toggle(c,"Outlook 通知",AppAlerts.MailEnabled,v=>{
+                        SetCfg.SetBool(AppAlerts.MailOption,v);
+                        IslandForm.SyncAppearance();
+                    });
+                    Toggle(c,"显示发件人和消息摘要",AppAlerts.Previews,v=>{
+                        SetCfg.SetBool(AppAlerts.PreviewOption,v);
+                        IslandForm.SyncAppearance();
+                    });
+                    Note("点击查看最近 24 条通知。长消息可点「展开」，滚轮翻页。数字只统计收到的通知，闪烁信号显示红点。来电请在微信中接听。");
                     Head("提醒");
                     c=NewCard();
                     Toggle(c,"下载完成提示 · 默认下载文件夹",SetCfg.GetBool("island-download-alert",false),v=>SetCfg.SetBool("island-download-alert",v));

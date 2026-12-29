@@ -1,9 +1,6 @@
-﻿// Cheap system readings for the top bar and island, plus the background feed for notifications and media.
+﻿// System readings for the top bar and island, and the background notification feed.
 
 using System;
-using System.Collections.Generic;
-using System.Linq;
-
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -27,16 +24,7 @@ namespace VineDock
             public ulong ullTotalPhys, ullAvailPhys, ullTotalPageFile, ullAvailPageFile, ullTotalVirtual, ullAvailVirtual, ullAvailExtendedVirtual;
         }
 
-        [StructLayout(LayoutKind.Sequential)]
-        struct SYSTEM_BATTERY_STATE
-        {
-            public byte AcOnLine, BatteryPresent, Charging, Discharging;
-            public byte Spare1, Spare2, Spare3, Spare4;
-            public uint MaxCapacity, RemainingCapacity, Rate, EstimatedTime, DefaultAlert1, DefaultAlert2;
-        }
-
         [DllImport("kernel32.dll")] static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS s);
-        [DllImport("powrprof.dll")] static extern int CallNtPowerInformation(int level, IntPtr inBuf, int inSize, IntPtr outBuf, int outSize);
         [DllImport("psapi.dll")] static extern bool EmptyWorkingSet(IntPtr hProcess);
         [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
         [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
@@ -123,14 +111,11 @@ namespace VineDock
         }
     }
 
-    // Polls notifications and media on a worker thread and raises events on the UI thread.
+    // The notification worker never waits for audio devices or a media session.
     static class Feed
     {
-        public static List<NotificationInfo> History = new List<NotificationInfo>();
-        public static MediaInfo Media;
         public static int Unread;
         public static event Action<NotificationInfo> Arrived;
-        public static event Action Changed;
 
         static SynchronizationContext ui;
 
@@ -145,25 +130,6 @@ namespace VineDock
             thread.Start();
         }
 
-        public static void ClearAll()
-        {
-            NotificationFeed.DismissAll(); // before the poll can re-read Windows' database and bring them back
-            History = new List<NotificationInfo>();
-            Unread = 0;
-            ThreadPool.QueueUserWorkItem(_ => NotificationFeed.ClearAll());
-            if (Changed != null) Changed();
-        }
-
-        // Dismisses one notification (swipe). Windows' own copy is left alone: its ids differ from the listener's.
-        public static void Remove(NotificationInfo n)
-        {
-            NotificationFeed.Dismiss(n.Id);
-            var next = new List<NotificationInfo>(History);
-            next.RemoveAll(x => x.Id == n.Id);
-            History = next;
-            if (Changed != null) Changed();
-        }
-
         internal static bool SwallowArrivals(bool silent,bool afterGame)
         {
             return silent && afterGame;
@@ -171,49 +137,28 @@ namespace VineDock
 
         static void Loop()
         {
-            int mediaSkip = 0;
             bool afterGame = false;
             while (true)
             {
-                if(GameMode.On){GameMode.DesktopReady.WaitOne();mediaSkip=0;afterGame=GameMode.Silent;}
-                List<NotificationInfo> added;
-                List<NotificationInfo> all = NotificationFeed.Poll(out added);
+                if (GameMode.On)
+                {
+                    GameMode.DesktopReady.WaitOne();
+                    afterGame = GameMode.Silent;
+                }
+                var added = NotificationFeed.Poll();
                 bool swallow = SwallowArrivals(GameMode.Silent, afterGame);
                 afterGame = false;
-                // Nothing playing means nothing to advance: poll the media stack every third beat
-                // (~2.1 s) instead of every beat, and go back to 700 ms the moment audio appears.
-                MediaInfo media;
-                if (mediaSkip > 0) { mediaSkip--; media = Media; }
-                else
+                if (added != null && added.Count > 0 && ui != null)
                 {
-                    media = MediaFeed.Poll();
-                    mediaSkip = (Media != null || MediaFeed.AudioActive) ? 0 : 2;
-                }
-
-                // Only wake the UI thread when something actually changed.
-                bool changed = added.Count > 0
-                    || all.Count != History.Count
-                    || (all.Count > 0 && History.Count > 0 && all[0].Id != History[0].Id)
-                    || (media == null) != (Media == null)
-                    || (media != null && Media != null && (media.Title != Media.Title || media.Artist != Media.Artist || media.Playing != Media.Playing
-                        || Math.Abs(media.Position - Media.Position) > 0.25 || Math.Abs(media.Duration - Media.Duration) > 0.5));
-
-                if (ui != null && changed)
-                {
-                    if (swallow && added.Count > 0) Program.Log("GAME silent: held " + added.Count + " notification arrival(s)");
-                    ui.Post(_ =>
+                    if (swallow) Program.Log("GAME silent: held " + added.Count + " notification arrival(s)");
+                    else ui.Post(_ =>
                     {
-                        History = all.Where(x => !NotificationFeed.IsDismissed(x)).ToList(); // a poll in flight may predate a dismissal
-                        Media = media;
+                        if (GameMode.On && GameMode.Silent) return;
                         foreach (NotificationInfo n in added)
                         {
-                            // Complete silence during game/focus: keep rows in the notification center,
-                            // but do not raise unread dots or toast callbacks when the mode ends.
-                            if (swallow) continue;
                             Unread++;
                             if (Arrived != null) Arrived(n);
                         }
-                        if (Changed != null) Changed();
                     }, null);
                 }
                 Thread.Sleep(700); // each poll only compares file timestamps unless something changed

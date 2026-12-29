@@ -38,7 +38,8 @@ namespace VineDock
 
         readonly System.Windows.Forms.Control owner;
         readonly Action step;
-        readonly System.Threading.ManualResetEventSlim gate = new System.Threading.ManualResetEventSlim(false);
+        readonly object gate = new object();
+        bool started;
         volatile bool active, closing;
         volatile float dt = DisplayDt(null);
         int pending;
@@ -56,25 +57,12 @@ namespace VineDock
         }
         [DllImport("user32.dll", CharSet = CharSet.Ansi)] static extern bool EnumDisplaySettings(string dev, int mode, ref DEVMODE dm);
 
-        // Per-monitor vblank wait (D3DKMT): ticks exactly at the refresh rate of the monitor the window is on, even with
-        // mixed-rate monitors, where DwmFlush beats between both. Falls back to DwmFlush when unavailable.
-        [StructLayout(LayoutKind.Sequential)] struct OpenAdapter { public IntPtr hdc; public uint hAdapter, luidLo; public int luidHi; public uint src; }
-        [StructLayout(LayoutKind.Sequential)] struct WaitVblank { public uint hAdapter, hDevice, src; }
-        [StructLayout(LayoutKind.Sequential)] struct CloseAdapter { public uint hAdapter; }
-        [DllImport("gdi32.dll")] static extern int D3DKMTOpenAdapterFromHdc(ref OpenAdapter a);
-        [DllImport("gdi32.dll")] static extern int D3DKMTCloseAdapter(ref CloseAdapter a);
-        [DllImport("gdi32.dll")] static extern int D3DKMTWaitForVerticalBlankEvent(ref WaitVblank w);
-        [DllImport("gdi32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateDC(string drv, string dev, string port, IntPtr init);
-        [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
         [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool GetMonitorInfo(IntPtr mon, ref MONITORINFOEX mi);
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         struct MONITORINFOEX { public int cbSize; public int l, t, r, b, wl, wt, wr, wb, flags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dev; }
 
-        // Off: waiting on raw vblank events made the user's monitor glitch while scrolling/hovering. Back to the compositor tick.
-        const bool UseVblankWait = false; // per-monitor vblank, self-checking: drops to the compositor tick (DwmFlush) for good if its timing is off
-        bool vblankBad; int offRate;
-        IntPtr curMon; WaitVblank wait; bool haveWait; volatile bool recheck = true; volatile string devName;
+        IntPtr curMon;
         static float DisplayDt(string dev)
         {
             try
@@ -96,57 +84,39 @@ namespace VineDock
                 if (m == curMon) return;
                 MONITORINFOEX mi = new MONITORINFOEX(); mi.cbSize = Marshal.SizeOf(typeof(MONITORINFOEX));
                 if (!GetMonitorInfo(m, ref mi)) return;
-                curMon = m; devName = mi.dev; dt = DisplayDt(mi.dev); recheck = true; // refine from measured ticks if the vblank wait is unavailable
+                curMon = m; dt = DisplayDt(mi.dev);
             }
             catch { }
         }
-
-        // Worker thread: (re)open the output of the current monitor.
-        void OpenOutput()
-        {
-            recheck = false;
-            if (haveWait) { try { CloseAdapter c = new CloseAdapter { hAdapter = wait.hAdapter }; D3DKMTCloseAdapter(ref c); } catch { } haveWait = false; }
-            string dev = devName; if (dev == null || !UseVblankWait || vblankBad) return;
-            try
-            {
-                IntPtr dc = CreateDC(dev, null, null, IntPtr.Zero);
-                if (dc == IntPtr.Zero) return;
-                OpenAdapter oa = new OpenAdapter { hdc = dc };
-                int r = D3DKMTOpenAdapterFromHdc(ref oa);
-                DeleteDC(dc);
-                if (r == 0) { wait = new WaitVblank { hAdapter = oa.hAdapter, src = oa.src }; haveWait = true; }
-            }
-            catch { }
-        }
-
-        // Blocks until the next vblank of the window's monitor (or a compositor tick if that isn't available).
-        void WaitFrame()
-        {
-            if (recheck) OpenOutput();
-            if (haveWait) { try { if (D3DKMTWaitForVerticalBlankEvent(ref wait) == 0) return; } catch { } haveWait = false; }
-            // Compositor clock: steady at the DWM composition rate (the fastest monitor's), unlike DwmFlush which jittered here.
-            if (false && !dcompFailed) // off: with no handles this just sleeps the full 100 ms timeout (scroll ran at ~13 fps); DwmFlush ticks per refresh
-            {
-                try { DCompositionWaitForCompositorClock(0, IntPtr.Zero, 100); return; }
-                catch { dcompFailed = true; }
-            }
-            if (DwmFlush() != 0) System.Threading.Thread.Sleep(4); // DWM off: ~250 Hz polling
-        }
-        [DllImport("dcomp.dll")] static extern uint DCompositionWaitForCompositorClock(uint count, IntPtr handles, uint timeout);
-        bool dcompFailed;
 
         public VsyncDriver(System.Windows.Forms.Control owner, Action step)
         {
             this.owner = owner;
             this.step = step;
-            new System.Threading.Thread(Loop) { IsBackground = true, Name = "vsync", Priority = System.Threading.ThreadPriority.AboveNormal }.Start();
+            owner.Disposed += OwnerDisposed;
         }
 
         public bool Active { get { return active; } }
         public double Dt { get { return dt; } }
 
-        public void Wake() { CheckMonitor(); active = true; gate.Set(); }
-        public void Sleep() { active = false; gate.Reset(); if (closing) gate.Set(); }
+        public void Wake()
+        {
+            if (closing) return;
+            CheckMonitor();
+            lock (gate)
+            {
+                if (closing || active) return;
+                active = true;
+                if (!started)
+                {
+                    new System.Threading.Thread(Loop) { IsBackground = true, Name = "vsync",
+                        Priority = System.Threading.ThreadPriority.AboveNormal }.Start();
+                    started = true;
+                }
+                else System.Threading.Monitor.Pulse(gate);
+            }
+        }
+        public void Sleep() { active = false; }
 
         // The measured gap, unless it's about one refresh (then the steady refresh interval, so springs don't jitter).
         public double Frame(double real) { return real < dt * 1.6 ? dt : real; }
@@ -155,9 +125,11 @@ namespace VineDock
         {
             while (!closing)
             {
-                gate.Wait();
-                if (closing) return;
-                if (!active) continue;
+                lock (gate)
+                {
+                    while (!active && !closing) System.Threading.Monitor.Wait(gate);
+                    if (closing) return;
+                }
                 bool precision = timeBeginPeriod(1) == 0;
                 try { RunFrames(); }
                 finally { if (precision) timeEndPeriod(1); }
@@ -170,13 +142,13 @@ namespace VineDock
             while (!closing)
             {
                 if (!active) return;
-                WaitFrame();
+                if (DwmFlush() != 0) System.Threading.Thread.Sleep(4);
                 long t =Stopwatch.GetTimestamp();
                 if (prev != 0)
                 {
                     double d = (t - prev) / (double)Stopwatch.Frequency;
-                    if (!haveWait && d > 1.0 / 300 && d < 1.0 / 30) dt = (float)(dt * 0.85 + d * 0.15);
-                    else if (haveWait) { if (d < dt * 0.5 || d > dt * 1.7) { if (++offRate > 12) { vblankBad = true; recheck = true; offRate = 0; } } else if (offRate > 0) offRate--; } // wait ticking off the monitor rate: give up on it
+                    if (d > 1.0 / 300 && d < 1.0 / 30) dt = (float)(dt * 0.85 + d * 0.15);
+
                 }
                 prev = t;
                 if (closing || !active || !owner.IsHandleCreated) continue;
@@ -185,13 +157,24 @@ namespace VineDock
                 sent = t;
                 if (System.Threading.Interlocked.Exchange(ref pending, 1) == 0)
                 {
-                    try { owner.BeginInvoke(new Action(() => { System.Threading.Interlocked.Exchange(ref pending, 0); CheckMonitor(); if (active) step(); })); }
+                    try { owner.BeginInvoke(new Action(() => { System.Threading.Interlocked.Exchange(ref pending, 0); if (!closing && active && !owner.IsDisposed) { CheckMonitor(); step(); } })); }
                     catch { System.Threading.Interlocked.Exchange(ref pending,0); }
                 }
             }
         }
 
-        public void Dispose() { closing = true; gate.Set(); }
+        void OwnerDisposed(object sender, EventArgs e) { Dispose(); }
+        public void Dispose()
+        {
+            lock (gate)
+            {
+                if (closing) return;
+                closing = true;
+                active = false;
+                System.Threading.Monitor.Pulse(gate);
+            }
+            owner.Disposed -= OwnerDisposed;
+        }
     }
 
     // Drop-in for a short WinForms Timer used for fades: Tick fires once per display refresh instead of every ~15.6 ms.
@@ -200,10 +183,8 @@ namespace VineDock
         readonly VsyncDriver drv;
         bool disposed;
         public event EventHandler Tick;
-        public int Interval { get; set; }
         public FrameTimer(System.Windows.Forms.Control owner) { drv = new VsyncDriver(owner, () => { if (!disposed && Tick != null) Tick(this, EventArgs.Empty); }); }
         public void Start() { if (!disposed) drv.Wake(); }
-        public void Stop() { drv.Sleep(); }
         public void Dispose() { if (disposed) return; disposed = true; drv.Dispose(); }
     }
 
@@ -282,18 +263,6 @@ namespace VineDock
         {
             Graphics g = Graphics.FromImage(Bitmap);
             g.Clear(Color.Transparent);
-            return g;
-        }
-
-        // Like Begin(), but draws straight onto the DIB's memory DC. GDI+ caches the surface of a
-        // Bitmap wrapped around foreign DIB bits, and after the first frame the cached copy stops
-        // being flushed back, so UpdateLayeredWindow kept presenting a stale/blank image.
-        public Graphics BeginDc()
-        {
-            Graphics g = Graphics.FromHdc(memDc);
-            g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
-            using (var b = new SolidBrush(Color.Transparent)) g.FillRectangle(b, 0, 0, Width, Height);
-            g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceOver;
             return g;
         }
 

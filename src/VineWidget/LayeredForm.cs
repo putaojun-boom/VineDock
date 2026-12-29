@@ -36,6 +36,22 @@ namespace VineWidget
 
         protected override void WndProc(ref Message m)
         {
+            // These layered forms paint and hit-test in the same logical units.
+            // The framework event is optional on .NET Framework, so consume the
+            // native notification once instead of also accepting automatic scaling.
+            if (m.Msg == 0x02E0 && m.LParam != IntPtr.Zero)
+            {
+                int dpi = (int)(m.WParam.ToInt64() & 0xffff);
+                var r = (VineDock.Win32.RECT)Marshal.PtrToStructure(m.LParam, typeof(VineDock.Win32.RECT));
+                if (dpi > 0 && r.Right > r.Left && r.Bottom > r.Top)
+                {
+                    float previous = dpiScale;
+                    dpiScale = dpi / 96f;
+                    if (!VineDock.GameMode.On)
+                        OnDisplayScale(previous, Rectangle.FromLTRB(r.Left,r.Top,r.Right,r.Bottom));
+                    return;
+                }
+            }
             // A no-activate window still has to answer WM_MOUSEACTIVATE with MA_NOACTIVATE. Left at the
             // default the system spends the click trying to activate a window that cannot take focus,
             // and the button never sees a mouse down -- clicks looked dead while hover kept working.
@@ -99,26 +115,9 @@ namespace VineWidget
         {
             base.OnHandleCreated(e);
             dpiScale = Native.GetDpiScale(Handle);
-            OnDpiReady();
         }
 
-        protected virtual void OnDpiReady()
-        {
-        }
-
-        // PMv2: follow the monitor the window has been moved to. Every layered surface
-        // recomputes its device scale and redraws; no screen-resolution branch is used.
-        protected override void OnDpiChanged(DpiChangedEventArgs e)
-        {
-            base.OnDpiChanged(e);
-            try
-            {
-                dpiScale = e.DeviceDpiNew / 96f;
-                OnDpiReady();
-                Render();
-            }
-            catch { }
-        }
+        protected abstract void OnDisplayScale(float previous, Rectangle suggested);
 
         protected override void OnShown(EventArgs e)
         {

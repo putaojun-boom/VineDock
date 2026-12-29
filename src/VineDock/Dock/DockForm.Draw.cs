@@ -24,9 +24,25 @@ namespace VineDock
             return screen.Contains(mouse) && mouse.Y>=screen.Bottom-Math.Max(1,distance);
         }
 
+        void ReleaseDockImages()
+        {
+            if (tipLayout != null) { tipLayout.Dispose(); tipLayout = null; }
+            if (lensStrip != null) { lensStrip.Dispose(); lensStrip = null; }
+            foreach (var item in items) item.ReleaseSizes();
+            lastScaleBuild = null;
+        }
+
+        void ReleaseHiddenDock()
+        {
+            ReleaseDockImages();
+            if (surface != null) { surface.Dispose(); surface = null; }
+        }
+
         void Redraw()
         {
-            if (GameMode.On || !IsHandleCreated || Width <= 0 || Height <= 0) return;
+            if (!ShowDockOn || sessionPaused || GameMode.On || !IsHandleCreated || Width <= 0 || Height <= 0) return;
+            // A restore may paint before Show(), but a covered window never needs this work.
+            if (!Visible && Fullscreen.StepAside) return;
             if (surface == null || surface.Width != Width || surface.Height != Height)
             {
                 if (surface != null) surface.Dispose();
@@ -38,14 +54,7 @@ namespace VineDock
                 DrawDock(g);
             }
             surface.Present(Handle, Left, Top);
-
-            // The blur follows the pill (including its slide out of sight) just below this window.
-            float lift = (float)(hideSpring.Value * HideDistance);
-            // (blur companion window removed: the glass pill is drawn alone)
         }
-
-        // A single readable tally above the left end of the dock: apps running, live windows, windows minimized.
-        // It replaces a number on every icon, which made a quiet dock look like a notification tray.
 
         Bitmap lensStrip;
         bool stripLight;
@@ -190,23 +199,22 @@ namespace VineDock
                         // Foreground uses a short accent bar. Other apps retain their status dot: normal,
                         // orange when any window is minimized, blue-grey when the app lives on in the tray with only
                         // hidden windows. In that last case the dot stays put instead of vanishing after the X button.
-                        int total = 0, minimized = 0;
-                        bool onlyHidden = true, front = false;
+                        bool found = false, visible = false, minimized = false, front = false;
                         foreach (IntPtr h in it.Handles)
                         {
+                            // An active marker wins. Once both dot flags are known, only the
+                            // foreground handle can still change the result for this frame.
+                            if (visible && minimized && h != activeWindow) continue;
                             if (!NativeMethods.IsWindow(h)) continue;
-                            total++;
-                            if (h == activeWindow) front = true;
-                            if (NativeMethods.IsWindowVisible(h)) onlyHidden = false;
-                            if (NativeMethods.IsIconic(h)) minimized++;
+                            found = true;
+                            if (h == activeWindow) { front = true; break; }
+                            visible = visible || NativeMethods.IsWindowVisible(h);
+                            minimized = minimized || NativeMethods.IsIconic(h);
                         }
-                        if (total > 0 || it.BackgroundOnly)
+                        if (found || it.BackgroundOnly)
                         {
                             float d = Px(4);
-                            // A launcher-only app (UU after dedupe) has BackgroundOnly=true and no usable handle.
-                            // It is still running, so it must keep a white dot; previously the Handle.Count guard
-                            // above skipped it entirely and the dot disappeared.
-                            Brush color = total == 0 ? dot : (onlyHidden ? bgDot : (minimized > 0 ? minDot : dot));
+                            Brush color = !found ? dot : (!visible ? bgDot : (minimized ? minDot : dot));
                             if (front)
                             {
                                 float cx = it.Rect.Left + it.Rect.Width / 2f, y = pillRect.Bottom - Px(5);
@@ -266,6 +274,58 @@ namespace VineDock
                 DrawDockTip(g, stripToast, pillRect.Left + pillRect.Width / 2f, pillRect.Top);
         }
 
+        // Keep only the most recent measurement. The position and palette stay live.
+        TipLayout tipLayout;
+
+        internal sealed class TipLayout : IDisposable
+        {
+            readonly Font source;
+            readonly float scale, dpiX, dpiY;
+            readonly int width;
+            readonly string title, hint;
+            internal readonly string Title, Hint;
+            internal readonly Font MainFont, HintFont;
+            internal readonly float TextHeight, HintHeight, TextWidth;
+
+            internal TipLayout(Graphics g, Font font, int available, string shown, string detail)
+            {
+                source = font;
+                scale = Sc;
+                width = available;
+                dpiX = g.DpiX;
+                dpiY = g.DpiY;
+                title = shown;
+                hint = detail;
+                Title = Typography.Safe(shown ?? "");
+                Hint = string.IsNullOrEmpty(detail) ? null : Typography.Safe(detail);
+                MainFont = Typography.FontFor(font, Title);
+                var bounds = new SizeF(Math.Max(1, available - Px(24) - 8), 1000);
+                using (var format = StringFormat.GenericTypographic)
+                {
+                    SizeF size = g.MeasureString(Title, MainFont, bounds, format);
+                    TextHeight = Math.Max(size.Height, MainFont.GetHeight(g));
+                    TextWidth = size.Width;
+                    if (Hint == null) return;
+                    HintFont = new Font(MainFont.FontFamily, Math.Max(8f, MainFont.SizeInPoints * .82f), FontStyle.Regular, GraphicsUnit.Point);
+                    size = g.MeasureString(Hint, HintFont, bounds, format);
+                    HintHeight = Math.Max(size.Height, HintFont.GetHeight(g));
+                    TextWidth = Math.Max(TextWidth, size.Width);
+                }
+            }
+
+            internal bool Matches(Graphics g, Font font, int available, string shown, string detail)
+            {
+                return title == shown && hint == detail && width == available && scale == Sc
+                    && ReferenceEquals(source, font) && dpiX == g.DpiX && dpiY == g.DpiY;
+            }
+
+            public void Dispose()
+            {
+                // Typography owns the shared main font.
+                if (HintFont != null) HintFont.Dispose();
+            }
+        }
+
         // One tooltip pill: the same material, rounding and little arrow as the macOS dock bubble.
         // 3.2.5: the optional second line (e.g. "右键切换方式") sits under the main label, smaller
         // and slightly muted, so the bubble stays compact above the hovered tile instead of
@@ -279,53 +339,37 @@ namespace VineDock
         {
             if (string.IsNullOrEmpty(shown) && string.IsNullOrEmpty(hint)) return;
             var tipPalette=VineWidget.Themes.Get(VineWidgetTheme.ToWidget(Theme.Current));
-            string safeShown = Typography.Safe(shown ?? "");
-            string safeHint = string.IsNullOrEmpty(hint) ? null : Typography.Safe(hint);
-            Font tipFont = Typography.FontFor(labelFont, safeShown);
-            SizeF size = g.MeasureString(safeShown, tipFont, new SizeF(Math.Max(1,Width-Px(24)-8), 1000), StringFormat.GenericTypographic);
-            float th = Math.Max(size.Height,tipFont.GetHeight(g));
-            Font hintFont = null;
-            SizeF hintSize = SizeF.Empty;
-            float hintH = 0;
-            float gap = 0;
-            if (safeHint != null)
+            if (tipLayout == null || !tipLayout.Matches(g, labelFont, Width, shown, hint))
             {
-                hintFont = new Font(tipFont.FontFamily, Math.Max(8f, tipFont.SizeInPoints * 0.82f), FontStyle.Regular, GraphicsUnit.Point);
-                hintSize = g.MeasureString(safeHint, hintFont, new SizeF(Math.Max(1,Width-Px(24)-8), 1000), StringFormat.GenericTypographic);
-                hintH = Math.Max(hintSize.Height,hintFont.GetHeight(g));
-                gap = Px(1);
+                var next = new TipLayout(g, labelFont, Width, shown, hint);
+                if (tipLayout != null) tipLayout.Dispose();
+                tipLayout = next;
             }
-            try
+            var tip = tipLayout;
+            float th = tip.TextHeight;
+            float gap = tip.HintFont == null ? 0 : Px(1);
+            float w = Math.Min(Width - 8, tip.TextWidth + Px(24));
+            float contentH = th + (tip.HintFont == null ? 0 : gap + tip.HintHeight);
+            float h = Math.Max(Px(28), contentH + Px(6));
+            float x = Math.Max(4, Math.Min(Width - w - 4, cx - w / 2));
+            float y = Math.Max(Px(4), anchorTop - h - Px(12));
+            using (GraphicsPath lp = RoundedRect(new RectangleF(x, y, w, h), Px(Tokens.RadiusSm)))
+            using (var b = new SolidBrush(Color.FromArgb(240,tipPalette.Window)))
             {
-                float w = Math.Min(Width-8,Math.Max(size.Width, hintSize.Width) + Px(24));
-                float contentH = th + (hintFont == null ? 0 : gap + hintH);
-                float h = Math.Max(Px(28), contentH + Px(6));
-                float x = Math.Max(4, Math.Min(Width - w - 4, cx - w / 2));
-                float y = Math.Max(Px(4), anchorTop - h - Px(12));
-                using (GraphicsPath lp = RoundedRect(new RectangleF(x, y, w, h), Px(Tokens.RadiusSm)))
-                using (var b = new SolidBrush(Color.FromArgb(240,tipPalette.Window)))
-                {
-                    g.FillPath(b, lp);
-                    // Small arrow pointing at the icon, like the macOS dock tooltip.
-                    g.FillPolygon(b, new[] { new PointF(cx - Px(6), y + h - 0.5f), new PointF(cx + Px(6), y + h - 0.5f), new PointF(cx, y + h + Px(6)) });
-                }
-                // Plain point drawing with no layout rectangle: Graphics.DrawString clips to the rectangle and a
-                // tall CJK line box can disappear inside the 24px pill. Coordinates are centred by hand instead.
-                using(var centerText=new StringFormat{Alignment=StringAlignment.Center})
-                using (var tb = new SolidBrush(tipPalette.Text))
-                {
-                    float top = y + (h - contentH) / 2f;
-                    g.DrawString(safeShown,tipFont,tb,new RectangleF(x+Px(8),top,w-Px(16),th+2),centerText);
-                    if (hintFont != null)
-                    {
-                        using (var hb = new SolidBrush(Color.FromArgb(185, tipPalette.Text)))
-                            g.DrawString(safeHint,hintFont,hb,new RectangleF(x+Px(8),top+th+gap,w-Px(16),hintH+2),centerText);
-                    }
-                }
+                g.FillPath(b, lp);
+                // Small arrow pointing at the icon, like the macOS dock tooltip.
+                g.FillPolygon(b, new[] { new PointF(cx - Px(6), y + h - 0.5f), new PointF(cx + Px(6), y + h - 0.5f), new PointF(cx, y + h + Px(6)) });
             }
-            finally
+            using(var centerText=new StringFormat{Alignment=StringAlignment.Center})
+            using (var tb = new SolidBrush(tipPalette.Text))
             {
-                if (hintFont != null) hintFont.Dispose();
+                float top = y + (h - contentH) / 2f;
+                g.DrawString(tip.Title,tip.MainFont,tb,new RectangleF(x+Px(8),top,w-Px(16),th+2),centerText);
+                if (tip.HintFont != null)
+                {
+                    using (var hb = new SolidBrush(Color.FromArgb(185, tipPalette.Text)))
+                        g.DrawString(tip.Hint,tip.HintFont,hb,new RectangleF(x+Px(8),top+th+gap,w-Px(16),tip.HintHeight+2),centerText);
+                }
             }
         }
 
@@ -385,6 +429,7 @@ namespace VineDock
                 g.DrawLines(pen, new[] { new PointF(cx - w, cy - w * 0.5f), new PointF(cx, cy + w * 0.5f), new PointF(cx + w, cy - w * 0.5f) });
         }
 
+        int? lastScaleBuild;
         void DrawIcon(Graphics g, Item it, RectangleF r)
         {
             if (string.Equals(it.Target, "@system", StringComparison.OrdinalIgnoreCase))
@@ -408,6 +453,7 @@ namespace VineDock
                     bg.DrawImage(source, new Rectangle(0, 0, sz, sz));
                 }
                 it.RememberSize(sz,b);
+                lastScaleBuild=Environment.TickCount;
             }
             g.DrawImage(b, new Rectangle((int)Math.Round(r.Left + (r.Width - sz) / 2f), (int)Math.Round(r.Top + (r.Height - sz) / 2f), sz, sz));
         }
@@ -437,6 +483,7 @@ namespace VineDock
         // thread answers — that is what the "UI STALL" on leaving game mode actually was. Post the switch.
         void PostGameModeSwitch()
         {
+            if (IsDisposed || Disposing) return;
             try
             {
                 if (IsHandleCreated && !IsDisposed) BeginInvoke((Action)(() => { if (!IsDisposed) ApplyGameModeSwitch(); }));
@@ -539,7 +586,13 @@ namespace VineDock
                 layoutTimer.Stop();
                 vsync.Sleep();
                 animTimer.Interval = 500;
-                try{if(popup!=null)popup.Close();if(preview!=null)preview.Close();}catch(Exception ex){Program.Log(ex);}
+                try
+                {
+                    if (powerMenu != null) powerMenu.Close();
+                    if (popup != null) popup.Close();
+                    if (preview != null) preview.Close();
+                }
+                catch (Exception ex) { Program.Log(ex); }
                 ResetDockAfterFocusLoss();
                 foreach(Form open in Application.OpenForms.Cast<Form>().ToArray())
                     if(open is ShelfFinder || open is ControlCenterPanel)open.Close();
@@ -557,7 +610,8 @@ namespace VineDock
                 if(island!=null && !island.IsDisposed)island.SuspendForGame();
                 if (GameMode.UserHeld) animTimer.Stop(); else animTimer.Start();
                 refreshTimer.Stop(); cursorGuard.Stop();
-                if(lensStrip!=null){lensStrip.Dispose();lensStrip=null;}
+                ReleaseDockImages();
+                MissionControl.ClearSavedGrid();
                 // Hold at most one small DIB for a quick round trip. It is cleared
                 // before painting, so it can never show a pre-game icon or tooltip.
                 suspendedAt=Environment.TickCount;
@@ -692,6 +746,14 @@ namespace VineDock
         }
 
         // Runs each tick: reads the cursor, eases each icon toward its target size, and redraws only when something moved.
+        // Avoid constructing an enumerable and delegate on every idle tick.
+        internal static bool HasMotion(List<Item> row)
+        {
+            for (int i = 0; i < row.Count; i++)
+                if (NeedsMotion(row[i])) return true;
+            return false;
+        }
+
         internal static bool NeedsMotion(Item item){
             return item.Bouncing || item.LaunchStart!=DateTime.MinValue ||
                 !item.ScaleSpring.IsSettled(1) || !item.Shift.IsSettled(0);
@@ -716,13 +778,21 @@ namespace VineDock
             if(!sessionPaused && !GameMode.On && animTimer!=null && animTimer.Interval>50)animTimer.Interval=16;
         }
 
+        internal static int RestInterval(uint idleMs)
+        {
+            return idleMs >= 5000 ? 150 : 50;
+        }
+
+        internal static bool CheckDue(int now, ref int? last, int interval)
+        {
+            if (last.HasValue && !Fullscreen.Due(now, last.Value, interval)) return false;
+            last = now;
+            return true;
+        }
+
         void Step()
         {
             if(sessionPaused){SessionPaused(true);return;}
-            // 1.4.31: the idle tick used to call Fullscreen.Update() and re-hide the taskbar every frame
-            // (50 ms). That is a lot of window enumeration while nothing is moving and showed up as a
-            // constant 8-12% of one core. Throttle both to ~150 ms; gameplay/fullscreen detection is still
-            // fast enough to step the dock aside, and hovering still runs on the 16 ms/vsync path.
             if (GameMode.On)
             {
                 if(surface!=null && !ReuseSurface(surface.Width,surface.Height,GameMode.UserHeld,unchecked(Environment.TickCount-suspendedAt))){
@@ -752,7 +822,10 @@ namespace VineDock
                 else if(resumeGuardStep==2 && age>=1600){resumeGuardStep=0;GuardResume();}
             }
 
-            if (!Fullscreen.Active && hideTaskbar && (++taskbarTick & 3) == 0) TaskbarControl.EnsureHidden(); // Explorer can re-show it at any time
+            int sampleTick = Environment.TickCount;
+            if (!Fullscreen.Active && hideTaskbar &&
+                CheckDue(sampleTick, ref taskbarCheckAt, animTimer.Interval > 50 ? 300 : 200))
+                TaskbarControl.EnsureHidden();
 
             // Hide Dock / Show Dock is the only visibility switch. There is no hover reveal,
             // no auto-hide slide and no fullscreen slide: the dock stays in its fixed strip.
@@ -775,8 +848,9 @@ namespace VineDock
             // Native fullscreen and our own Ctrl+Alt+F fullscreen both own the display. The latter is not
             // Fullscreen.Active (to avoid auto game mode), so every dock visibility path uses StepAside.
             bool away = Fullscreen.StepAside;
-            if (Visible && !away) DockForm.KeepOnTop(this);
-            if (fullscreenTick % 5 == 0) hideForApp = HideForFrontApp();
+            // Focus changes bypass the guard. A spring animation must not reorder
+            // windows at display refresh rate just to keep the same stacking order.
+            if (Visible && !away && CheckDue(sampleTick, ref layerCheckAt, 200)) KeepOnTop(this);
             // The dock steps aside only for a real fullscreen app (F11, a video, a game) or our managed
             // fullscreen: a merely maximized window leaves it alone, which is what "maximizing must not
             // affect the dock" means here. Hiding also releases the reserved strip so the fullscreen app
@@ -823,11 +897,15 @@ namespace VineDock
             // Keep polling the pointer and foreground at the normal rate. A resting
             // dock outside the cursor needs no new icon row, spring steps or hit tests.
             if(!away && autoHidden && hideSpring.IsSettled(1,0.003) && !wasBusy && !vsync.Active &&
-                hoverIndex<0 && labelIndex<0 && !items.Any(NeedsMotion)) return;
+                hoverIndex<0 && labelIndex<0 && !HasMotion(items)) return;
             if(!away && !AutoHideDock && !wasBusy && !vsync.Active && hoverIndex<0 && labelIndex<0 && stripZone<0 &&
                 kbIndex<0 && dropIndex<0 && dragItem==null && pressItem==null && preview==null && popup==null &&
-                hideSpring.IsSettled(0,0.003) && !ClientRectangle.Contains(local) && !items.Any(NeedsMotion)){
-                if(!Fullscreen.Active && resumeGuardStep==0)animTimer.Interval=MemTrim.IdleMs()>=5000?100:50;
+                hideSpring.IsSettled(0,0.003) && !ClientRectangle.Contains(local) && !HasMotion(items)){
+                if(lastScaleBuild.HasValue && unchecked(Environment.TickCount-lastScaleBuild.Value)>=30000){
+                    lastScaleBuild=null;
+                    foreach(var item in items)item.TrimIdleSizes((int)Math.Round(Math.Min(item.Rect.Width,item.Rect.Height)));
+                }
+                if(!Fullscreen.Active && resumeGuardStep==0)animTimer.Interval=RestInterval(MemTrim.IdleMs());
                 smoothX=double.NaN;smoothTk=0;priorPointerX=local.X;
                 speedAt=DateTime.UtcNow;speedPt=local;hoverTarget=null;
                 IntPtr front=Win32.GetForegroundWindow();

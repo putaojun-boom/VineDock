@@ -162,12 +162,6 @@ namespace VineDock
             return false;
         }
 
-        static bool ContainsCjk(string text)
-        {
-            foreach (char c in text) if (c >= '\u4E00' && c <= '\u9FFF') return true;
-            return false;
-        }
-
         // Shortcut names are the names Windows itself shows: douyin.exe is "抖音" on the Start menu and on the
         // desktop, while its own version resource only says "douyin". Cached, because each lookup walks the
         // Start menu.
@@ -241,26 +235,6 @@ namespace VineDock
             string lnk = ShortcutName(path);
             if (!string.IsNullOrEmpty(lnk) && !string.Equals(lnk, current, StringComparison.OrdinalIgnoreCase)) return lnk;
             return current;
-        }
-
-        // Window titles that describe a helper surface rather than the app (MFC socket pumps, GDI+ hooks,
-        // GUID-named overlay windows). The row then falls back to the exe name.
-        static bool IsPlaceholderTitle(string title)
-        {
-            if (string.IsNullOrWhiteSpace(title)) return true;
-            string[] shapes = new string[]
-            {
-                "GDI+ Window", "CAsyncSocketEx Helper Window", "BroadcastEventWindow", "BroadcastListenerWindow",
-                "Hidden Window", "RECORDER_NOTIFY_WND", "WISPTIS", "DesktopWindowXamlSource", "MSCTFIME UI",
-                "Default IME", "_TCLS_", "SystemResourceNotifyWindow", "KAccountWnd", "ATKOSD2",
-                "Hotkey User Hidden Wnd", "ClassName"
-            };
-            foreach (string shape in shapes)
-                if (title.IndexOf(shape, StringComparison.OrdinalIgnoreCase) >= 0) return true;
-            if (title.Length > 2 && title[0] == '{' && title[title.Length - 1] == '}') return true;
-            if (title.StartsWith("C:\\", StringComparison.OrdinalIgnoreCase) && title.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return true;
-            if (title.StartsWith("RAIL-", StringComparison.OrdinalIgnoreCase)) return true;
-            return false;
         }
 
         static bool StillOwned(AppRun a,IntPtr h){
@@ -421,8 +395,8 @@ namespace VineDock
         // has closed its window but still keeps a hidden main window (WeChat/UU-style tray apps) is kept as a background
         // entry instead of disappearing from the dock. fallbackExes are exes seen with a real window recently: if their
         // process is still alive after the window is gone, they stay on the dock too (no handles, no duplicate launch).
-        internal static Dictionary<string, List<IntPtr>> EnumerateRunningWindows(IEnumerable<string> pinnedTargets = null,
-            IEnumerable<string> fallbackExes = null)
+        internal static Dictionary<string, List<IntPtr>> EnumerateRunningWindows(Dictionary<string, long> pinnedTargets = null,
+            HashSet<string> fallbackExes = null)
         {
             var result = new Dictionary<string, List<IntPtr>>(StringComparer.OrdinalIgnoreCase);
             var pathByPid = PathCache; // persists across refreshes; MainModule lookups are the expensive part
@@ -549,64 +523,90 @@ namespace VineDock
             // keeping one for each pinned app lets the icon (and its dot) stay put and lets a click reveal the app again.
             if (pinnedTargets != null)
             {
-                foreach (var kv in EnumerateHiddenMainWindows(pinnedTargets))
+                var pinned = PinnedExes(pinnedTargets);
+                foreach (var kv in EnumerateHiddenMainWindows(pinned))
                     if (!result.ContainsKey(kv.Key)) result[kv.Key] = new List<IntPtr> { kv.Value };
 
-                // Some apps destroy their window on X instead of hiding it. We do not want to launch a second copy when
-                // the icon is clicked, and the dot should not flicker off just because the window handle is gone. Keep
-                // an entry for any pinned app whose process is still alive after it was seen with a real window.
-                if (fallbackExes != null)
-                {
-                    var fallback = fallbackExes.ToArray();
-                    foreach (string exe in PinnedExes(pinnedTargets))
-                    {
-                        if (result.ContainsKey(exe) || !fallback.Any(f => SameExecutableFamily(f, exe))) continue;
-                        if (IsProcessRunning(exe)) result[exe] = new List<IntPtr>();
-                    }
-                }
+                if (fallbackExes != null && fallbackExes.Count != 0)
+                    RestoreBackgroundApps(result, pinned, fallbackExes);
             }
             return result;
         }
 
-        internal static bool IsProcessRunning(string exe)
+        // Check both previously visible processes and their pinned launcher aliases
+        // in one snapshot. A process alone never creates a new dock entry.
+        internal static void RestoreBackgroundApps(Dictionary<string, List<IntPtr>> windows,
+            List<string> pinned, HashSet<string> seen)
         {
-            if (string.IsNullOrEmpty(exe) || !exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return false;
-            string name = Path.GetFileNameWithoutExtension(exe);
-            string alt = name.EndsWith("_launcher", StringComparison.OrdinalIgnoreCase)
-                ? name.Substring(0, name.Length - "_launcher".Length) : name;
-            var running = Proc.ByNameSet(new[] { name, alt });
-            foreach (string n in running.Keys)
+            var missing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string path in seen)
+                if (!windows.ContainsKey(path)) missing.Add(path);
+
+            var candidates = new List<string>();
+            foreach (string exe in pinned)
             {
-                if (string.IsNullOrEmpty(n)) continue;
-                try
-                {
-                    foreach (uint pid in running[n])
-                    {
-                        // Douyin's --service_warm_up process owns a visible but title-less/skeleton window. It is not a
-                        // usable UI; hiding it keeps the dock dot honest and lets the icon launch the app.
-                        if (n.Equals("douyin", StringComparison.OrdinalIgnoreCase))
-                        {
-                            string cmd = CmdLineNow(pid);
-                            if (cmd.IndexOf("--service_warm_up", StringComparison.OrdinalIgnoreCase) >= 0) continue;
-                        }
-                        string path = Proc.Path(pid);
-                        if (path != null && (string.Equals(NormPath(path), NormPath(exe), StringComparison.OrdinalIgnoreCase)
-                            || SameExecutableFamily(path, exe))) return true;
-                    }
-                }
-                catch { }
+                if (windows.ContainsKey(exe)) continue;
+                if (!seen.Contains(exe) && !seen.Any(path => SameExecutableFamily(path, exe))) continue;
+                candidates.Add(exe);
+                missing.Add(exe);
             }
-            return false;
+            if (missing.Count == 0) return;
+            var alive = LiveExecutables(missing);
+            foreach (string path in candidates)
+                if (alive.Contains(path)) windows[path] = new List<IntPtr>();
+            seen.RemoveWhere(path => !windows.ContainsKey(path) && !alive.Contains(path));
         }
 
-        static List<string> PinnedExes(IEnumerable<string> pinnedTargets)
+        static void AddProcessTarget(Dictionary<string, List<string>> byName, string name, string path)
+        {
+            List<string> matches;
+            if (!byName.TryGetValue(name, out matches)) byName[name] = matches = new List<string>();
+            matches.Add(path);
+        }
+
+        internal static HashSet<string> LiveExecutables(IEnumerable<string> paths)
+        {
+            var byName = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            const string suffix = "_launcher";
+            foreach (string path in paths)
+            {
+                if (string.IsNullOrEmpty(path) || !path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) continue;
+                string name = Path.GetFileNameWithoutExtension(path);
+                AddProcessTarget(byName, name, path);
+                if (name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                    AddProcessTarget(byName, name.Substring(0, name.Length - suffix.Length), path);
+            }
+            var alive = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var group in Proc.ByNameSet(byName.Keys.ToArray()))
+            {
+                foreach (uint pid in group.Value)
+                {
+                    try
+                    {
+                        if (group.Key.Equals("douyin", StringComparison.OrdinalIgnoreCase) &&
+                            CmdLineNow(pid).IndexOf("--service_warm_up", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                        string actual = Proc.Path(pid);
+                        if (string.IsNullOrEmpty(actual)) continue;
+                        foreach (string target in byName[group.Key])
+                        {
+                            if (string.Equals(NormPath(actual), NormPath(target), StringComparison.OrdinalIgnoreCase)
+                                || SameExecutableFamily(actual, target)) alive.Add(target);
+                        }
+                    }
+                    catch (Exception) { } // Process may exit while its image path is being read.
+                }
+            }
+            return alive;
+        }
+
+        static List<string> PinnedExes(Dictionary<string,long> pinnedTargets)
         {
             var allowed = new List<string>();
-            foreach (string target in pinnedTargets)
+            foreach (string target in pinnedTargets.Keys)
             {
                 if (string.IsNullOrEmpty(target)) continue;
                 string exe = target;
-                if (target.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) exe = ResolveLnk(target);
+                if (target.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) exe = ResolveLnk(target, pinnedTargets[target]);
                 if (exe != null && exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) allowed.Add(exe);
             }
             return allowed;
@@ -614,9 +614,8 @@ namespace VineDock
 
         // Hidden top-level windows that still look like an app's main window. One per exe (largest), and only for the
         // pinned apps the caller asked about, so background helpers do not add random icons to the dock.
-        static Dictionary<string, IntPtr> EnumerateHiddenMainWindows(IEnumerable<string> pinnedTargets)
+        static Dictionary<string, IntPtr> EnumerateHiddenMainWindows(List<string> allowed)
         {
-            var allowed = PinnedExes(pinnedTargets);
             var best = new Dictionary<string, IntPtr>(StringComparer.OrdinalIgnoreCase);
             var bestArea = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
             if (allowed.Count == 0) return best;

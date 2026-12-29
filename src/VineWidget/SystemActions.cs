@@ -118,16 +118,7 @@ namespace VineWidget
 
         public static string TimerText
         {
-            get
-            {
-                long total = (long)Math.Ceiling(TimerRemaining.TotalSeconds);
-                if (total < 0) total = 0;
-                long h = total / 3600;
-                if (h > 99) h = 99;
-                long m = total / 60 % 60;
-                long s = total % 60;
-                return string.Format("{0:00}:{1:00}:{2:00}", h, m, s);
-            }
+            get { return FormatDuration(TimerRemaining); }
         }
 
         public static string ShutdownFieldText
@@ -144,8 +135,6 @@ namespace VineWidget
                 int minutes;
                 if (!TryParseShutdownValue(ShutdownInput, out minutes))
                     minutes = 30;
-                if (minutes < 1) minutes = 1;
-                if (minutes > 1440) minutes = 1440;
                 return FormatDuration(TimeSpan.FromMinutes(minutes));
             }
         }
@@ -215,7 +204,7 @@ namespace VineWidget
             ShowInlineEditor(screenRect, TimerInput, 8, false, delegate(string text)
             {
                 TimeSpan duration;
-                if (TryParseDuration(text, out duration)) TimerInput = FormatDuration(ClampTimer(duration));
+                if (TryParseDuration(text, out duration)) TimerInput = FormatDuration(duration);
                 if (changed != null) changed();
             }, owner);
         }
@@ -227,25 +216,6 @@ namespace VineWidget
             {
                 if (!ApplyShutdownMinutes(text, changed) && changed != null) changed();
             }, owner, 104);
-        }
-
-        // 1.8.3: the dock's power menu edits in place, inside the menu row, so the two parsers have
-        // to be reachable from there. No floating editor any more: a separate window over a dock
-        // button at the bottom of the screen never looked like part of the menu.
-        public static bool ApplyTimerText(string text, bool start)
-        {
-            TimeSpan duration;
-            if (!TryParseDuration(text, out duration)) return false;
-            TimerInput = FormatDuration(ClampTimer(duration));
-            if (start && !TimerRunning) ToggleTimer();
-            return true;
-        }
-
-        public static bool ApplyShutdownText(string text)
-        {
-            int minutes;
-            if (!TryParseShutdownValue(text, out minutes)) return false;
-            return Schedule(DateTime.Now.AddMinutes(minutes), null);
         }
 
         public static void ApplyTimerMinutes(int minutes)
@@ -269,7 +239,7 @@ namespace VineWidget
         // Shutdown accepts either a plain minute count ("30", "1440") or a
         // duration with colons ("24:00:00", "01:40:00"). Both forms stop at
         // 24 hours, so a full day is the most that can be queued.
-        static bool TryParseShutdownValue(string text, out int minutes)
+        internal static bool TryParseShutdownValue(string text, out int minutes)
         {
             minutes = 0;
             if (string.IsNullOrEmpty(text)) return false;
@@ -319,36 +289,23 @@ namespace VineWidget
             return string.Format("{0:00}:{1:00}:{2:00}", h, m, s);
         }
 
-        static bool TryParseDuration(string text, out TimeSpan span)
+        // Countdown uses minutes, MM:SS or HH:MM:SS. Shutdown uses HH:MM for two parts.
+        internal static bool TryParseDuration(string text, out TimeSpan span)
         {
             span = TimeSpan.Zero;
-            if (string.IsNullOrEmpty(text)) return false;
-            string value = text.Trim().Replace('：', ':');
-            string[] parts = value.Split(':');
-            if (parts.Length < 1 || parts.Length > 3) return false;
-            long h = 0, m = 0, s = 0;
-            try
+            if (string.IsNullOrWhiteSpace(text)) return false;
+            string[] parts = text.Trim().Replace('：', ':').Split(':');
+            if (parts.Length > 3) return false;
+            int total = 0;
+            for (int i = 0; i < parts.Length; i++)
             {
-                if (parts.Length == 1)
-                {
-                    m = long.Parse(parts[0], CultureInfo.InvariantCulture);
-                }
-                else if (parts.Length == 2)
-                {
-                    m = long.Parse(parts[0], CultureInfo.InvariantCulture);
-                    s = long.Parse(parts[1], CultureInfo.InvariantCulture);
-                }
-                else
-                {
-                    h = long.Parse(parts[0], CultureInfo.InvariantCulture);
-                    m = long.Parse(parts[1], CultureInfo.InvariantCulture);
-                    s = long.Parse(parts[2], CultureInfo.InvariantCulture);
-                }
+                int part;
+                if (!int.TryParse(parts[i], NumberStyles.None, CultureInfo.InvariantCulture, out part)) return false;
+                if (part > (i == 0 ? TimerMaxMinutes : 59)) return false;
+                total = total * 60 + part;
             }
-            catch { return false; }
-            if (h < 0 || h > 24 || m < 0 || m > 59 || s < 0 || s > 59) return false;
-            long total = h * 3600 + m * 60 + s;
-            if (total < 1 || total > 86400) return false;
+            if (parts.Length == 1) total *= 60;
+            if (total < 1 || total > TimerMaxMinutes * 60) return false;
             span = TimeSpan.FromSeconds(total);
             return true;
         }
@@ -452,7 +409,10 @@ namespace VineWidget
         [DllImport("user32.dll")]
         static extern bool LockWorkStation();
 
-
+        internal static void LockScreen()
+        {
+            if (!LockWorkStation()) Config.Log("LockWorkStation failed");
+        }
 
         public static void RestartComputer()
         {

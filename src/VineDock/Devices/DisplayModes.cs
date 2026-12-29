@@ -1,15 +1,17 @@
-// Display resolution and scaling helpers for Settings > Display & Sound.
-// Resolution uses EnumDisplaySettings/ChangeDisplaySettings; scaling uses the CCD DPI-scale device info.
-
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
+using System.Windows.Forms;
 
 namespace VineDock
 {
+    // Bind every read, preview, save and rollback to the display that opened the sheet.
     static class DisplayModes
     {
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         struct DEVMODE
         {
             [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
@@ -43,268 +45,430 @@ namespace VineDock
             public int dmPanningWidth;
             public int dmPanningHeight;
         }
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern bool EnumDisplaySettings(string device, int index, ref DEVMODE dm);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern int ChangeDisplaySettingsEx(string device, ref DEVMODE dm, IntPtr hwnd, uint flags, IntPtr param);
 
-        [StructLayout(LayoutKind.Sequential)] struct LUID { public uint LowPart; public int HighPart; }
-        [StructLayout(LayoutKind.Sequential)]
-        struct DEVICE_HEADER { public int type; public uint size; public LUID adapterId; public uint id; }
-        [StructLayout(LayoutKind.Sequential)]
-        struct DPI_GET { public DEVICE_HEADER header; public int min; public int current; public int max; }
-        [StructLayout(LayoutKind.Sequential)]
-        struct DPI_SET { public DEVICE_HEADER header; public int relativeScale; }
-        [StructLayout(LayoutKind.Sequential)]
-        struct SOURCE_INFO { public LUID adapterId; public uint id; public uint modeInfoIdx; public uint statusFlags; }
-        [StructLayout(LayoutKind.Sequential)]
-        struct TARGET_INFO
+        const int WidthField=0x80000, HeightField=0x100000, FrequencyField=0x400000;
+        internal const uint Test=2, Preview=0, Commit=0x40000001; // CDS_RESET | CDS_UPDATEREGISTRY
+
+        internal struct Mode
         {
-            public LUID adapterId; public uint id; public uint modeInfoIdx; public int outputTechnology;
-            public int rotation; public int scaling; public uint refreshNum; public uint refreshDen;
-            public int scanLineOrdering; public int targetAvailable; public uint statusFlags;
-        }
-        [StructLayout(LayoutKind.Sequential)]
-        struct PATH_INFO { public SOURCE_INFO sourceInfo; public TARGET_INFO targetInfo; public uint flags; }
-        [StructLayout(LayoutKind.Sequential, Size = 64)]
-        struct MODE_INFO { public int infoType; public uint id; public LUID adapterId; }
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-        struct SOURCE_NAME
-        {
-            public DEVICE_HEADER header;
-            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string gdiName;
+            internal int Width, Height, Hz;
+            internal string Label { get { return Width + " × " + Height; } }
+            internal bool Valid { get { return Width>0 && Height>0; } }
+            internal bool SameSize(Mode other) { return Width==other.Width && Height==other.Height; }
+            internal bool Matches(Mode other) { return SameSize(other) && (Hz==other.Hz || Hz<=1 && other.Hz<=1); }
         }
 
-        [DllImport("user32.dll", CharSet = CharSet.Ansi)]
-        static extern bool EnumDisplaySettings(string deviceName, int modeNum, ref DEVMODE devMode);
-        [DllImport("user32.dll", CharSet = CharSet.Ansi)]
-        static extern int ChangeDisplaySettings(ref DEVMODE devMode, uint flags);
-        [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr hWnd);
-        [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hWnd, IntPtr hdc);
-        [DllImport("gdi32.dll")] static extern int GetDeviceCaps(IntPtr hdc, int index);
-        [DllImport("user32.dll")] static extern int GetDisplayConfigBufferSizes(uint flags, out uint paths, out uint modes);
-        [DllImport("user32.dll")]
-        static extern int QueryDisplayConfig(uint flags, ref uint paths, [Out] PATH_INFO[] pathArray,
-            ref uint modes, [Out] MODE_INFO[] modeArray, IntPtr topologyId);
-        [DllImport("user32.dll", EntryPoint = "DisplayConfigGetDeviceInfo")]
-        static extern int GetDpiInfo(ref DPI_GET info);
-        [DllImport("user32.dll", EntryPoint = "DisplayConfigGetDeviceInfo")]
-        static extern int GetSourceName(ref SOURCE_NAME info);
-        [DllImport("user32.dll", EntryPoint = "DisplayConfigSetDeviceInfo")]
-        static extern int SetDpiInfo(ref DPI_SET info);
-
-        const int ENUM_CURRENT_SETTINGS = -1;
-        const int LOGPIXELSX = 88;
-        const uint QDC_ONLY_ACTIVE_PATHS = 2;
-        const int GET_DPI_SCALE = -3, SET_DPI_SCALE = -4;
-        const int DM_PELSWIDTH = 0x00080000, DM_PELSHEIGHT = 0x00100000,
-                  DM_DISPLAYFREQUENCY = 0x00400000, DM_BITSPERPEL = 0x00040000;
-        static readonly int[] ScaleValues = { 100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500 };
-
-        public struct Mode
+        internal interface IDisplay
         {
-            public int Width, Height, Hz;
-            public string Label { get { return Width + " × " + Height; } }
+            Mode Read(bool saved);
+            int Change(Mode target, uint flags);
         }
 
-        static DEVMODE CurrentDev()
+        internal sealed class Display : IDisplay
         {
-            var dm = new DEVMODE();
-            dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
-            EnumDisplaySettings(null, ENUM_CURRENT_SETTINGS, ref dm);
-            return dm;
-        }
+            readonly string device;
 
-        public static Mode Current()
-        {
-            DEVMODE dm = CurrentDev();
-            return new Mode { Width = dm.dmPelsWidth, Height = dm.dmPelsHeight, Hz = dm.dmDisplayFrequency };
-        }
-
-        public static List<Mode> List()
-        {
-            var list = new List<Mode>();
-            var at = new Dictionary<string, int>();
-            var dm = new DEVMODE();
-            dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
-            for (int i = 0; i < 400; i++)
+            internal Display(string name)
             {
-                if (!EnumDisplaySettings(null, i, ref dm)) break;
-                if (dm.dmPelsWidth < 800 || dm.dmPelsHeight < 600 || dm.dmBitsPerPel < 32) continue;
-                string key = dm.dmPelsWidth + "x" + dm.dmPelsHeight;
-                if (at.ContainsKey(key))
+                if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("显示器名称为空");
+                device = name;
+            }
+
+            bool ReadMode(int index, out Mode mode)
+            {
+                var dm = new DEVMODE { dmSize=(short)Marshal.SizeOf(typeof(DEVMODE)) };
+                bool ok = EnumDisplaySettings(device,index,ref dm);
+                mode = ok && (index<0 || dm.dmBitsPerPel>=32)
+                    ? new Mode { Width=dm.dmPelsWidth, Height=dm.dmPelsHeight, Hz=dm.dmDisplayFrequency }
+                    : new Mode();
+                return ok;
+            }
+
+            public Mode Read(bool saved)
+            {
+                Mode mode;
+                ReadMode(saved ? -2 : -1,out mode);
+                return mode;
+            }
+
+            internal List<Mode> Supported()
+            {
+                var modes = new List<Mode>();
+                Mode mode;
+                for (int i=0; ReadMode(i,out mode); i++)
+                    if (mode.Width>=800 && mode.Height>=600) modes.Add(mode);
+                return modes;
+            }
+
+            public int Change(Mode target, uint flags)
+            {
+                // Never change the desktop origin, orientation or colour depth.
+                var dm = new DEVMODE {
+                    dmSize=(short)Marshal.SizeOf(typeof(DEVMODE)),
+                    dmPelsWidth=target.Width, dmPelsHeight=target.Height,
+                    dmDisplayFrequency=target.Hz, dmFields=WidthField | HeightField
+                };
+                if (target.Hz>1) dm.dmFields |= FrequencyField;
+                return ChangeDisplaySettingsEx(device,ref dm,IntPtr.Zero,flags,IntPtr.Zero);
+            }
+        }
+
+        // The resolution control should not silently switch to the highest refresh rate.
+        internal static void Choices(Mode current, List<Mode> supported, List<Mode> sizes, List<int> rates)
+        {
+            rates.Clear();
+            sizes.Clear();
+            if (!current.Valid) return;
+            if (current.Hz>1) rates.Add(current.Hz);
+            foreach (Mode mode in supported)
+            {
+                if (mode.SameSize(current))
                 {
-                    int k = at[key];
-                    if (dm.dmDisplayFrequency > list[k].Hz)
-                        list[k] = new Mode { Width = dm.dmPelsWidth, Height = dm.dmPelsHeight, Hz = dm.dmDisplayFrequency };
+                    if (mode.Hz>1 && !rates.Contains(mode.Hz)) rates.Add(mode.Hz);
                     continue;
                 }
-                at[key] = list.Count;
-                list.Add(new Mode { Width = dm.dmPelsWidth, Height = dm.dmPelsHeight, Hz = dm.dmDisplayFrequency });
+                int index=sizes.FindIndex(m => m.SameSize(mode));
+                if (index<0) { sizes.Add(mode); continue; }
+                int old=sizes[index].Hz;
+                if (current.Hz<=1 ? mode.Hz>old :
+                    mode.Hz>1 && (old<=1 || Math.Abs(mode.Hz-current.Hz)<Math.Abs(old-current.Hz)))
+                    sizes[index]=mode;
             }
-            list.Sort((a, b) =>
-            {
-                int c = b.Width.CompareTo(a.Width);
-                if (c != 0) return c;
-                c = b.Height.CompareTo(a.Height);
-                if (c != 0) return c;
-                return b.Hz.CompareTo(a.Hz);
-            });
-            Mode cur = Current();
-            int curAt = list.FindIndex(m => m.Width == cur.Width && m.Height == cur.Height);
-            if (curAt > 0)
-            {
-                Mode m = list[curAt];
-                list.RemoveAt(curAt);
-                m.Hz = cur.Hz;
-                list.Insert(0, m);
-            }
-            else if (curAt == 0) list[0] = new Mode { Width = cur.Width, Height = cur.Height, Hz = cur.Hz };
-            return list;
-        }
-
-        // Refresh rates this display actually offers at one resolution. List() keeps only the fastest rate per
-        // size because it feeds a resolution picker; the display sheet needs the whole ladder for one size.
-        public static List<int> Rates(int width, int height)
-        {
-            var list = new List<int>();
-            var dm = new DEVMODE();
-            dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
-            for (int i = 0; i < 400; i++)
-            {
-                if (!EnumDisplaySettings(null, i, ref dm)) break;
-                if (dm.dmPelsWidth != width || dm.dmPelsHeight != height || dm.dmBitsPerPel < 32) continue;
-                int hz = dm.dmDisplayFrequency;
-                if (hz < 30 || hz > 500) continue;
-                if (!list.Contains(hz)) list.Add(hz);
-            }
-            list.Sort();
-            return list;
+            // Keep the visible rows in the same order after selecting one.
+            sizes.Add(current);
+            sizes.Sort((a,b) => a.Width==b.Width ? b.Height.CompareTo(a.Height) : b.Width.CompareTo(a.Width));
+            if (sizes.Count>3 && sizes.FindIndex(m=>m.SameSize(current))>=3) sizes[2]=current;
+            if (sizes.Count>3) sizes.RemoveRange(3,sizes.Count-3);
+            rates.Sort();
+            while (rates.Count>3) rates.RemoveAt(rates[0]==current.Hz ? 1 : 0);
         }
 
         static int switching;
-        public static bool Apply(Mode mode)
+        internal static string Apply(IDisplay display, Mode expected, Mode target, Func<Mode,bool> confirm)
         {
-            if (System.Threading.Interlocked.Exchange(ref switching, 1) != 0) return false;
-            DEVMODE old = CurrentDev();
-            bool preview = false, saved = false;
+            if (System.Threading.Interlocked.Exchange(ref switching,1)!=0) return "请先完成上一次显示设置。";
+            try { return Switch(display,expected,target,confirm); }
+            finally { System.Threading.Interlocked.Exchange(ref switching,0); }
+        }
+
+        static string Switch(IDisplay display, Mode expected, Mode target, Func<Mode,bool> confirm)
+        {
+            Mode old=display.Read(false);
+            if (!old.Valid || !target.Valid) return "无法读取这块显示器，请检查连接。";
+            if (old.Matches(target)) return null;
+            if (!old.Matches(expected)) return "显示设置刚刚发生变化，请重新打开面板选择。";
+            Mode previous=display.Read(true);
+            if (!previous.Valid) return "无法读取已保存的显示设置，本次未切换。";
+            int code=display.Change(target,Test);
+            if (code!=0) return "驱动不支持该分辨率和刷新率组合（"+code+"）。";
+            code=display.Change(target,Preview);
+            if (code!=0) return "Windows 未能切换显示模式（"+code+"）。";
+
+            // Keep the preview separate from the saved preference. Closing the
+            // flyout during WM_DISPLAYCHANGE cannot cancel the confirmation.
+            bool kept=false, wrote=false;
+            string error=null;
             try
             {
-                if (old.dmPelsWidth < 1 || old.dmPelsHeight < 1) return false;
-                DEVMODE candidate = BuildMode(mode);
-                if (ChangeDisplaySettings(ref candidate, 2) != 0 || ChangeDisplaySettings(ref candidate, 0) != 0) return false;
-                preview = true;
-                using (var dialog = new System.Windows.Forms.Form())
-                using (var timer = new System.Windows.Forms.Timer())
+                Mode live=display.Read(false);
+                if (!target.Matches(live)) error="系统未采用所选的分辨率或刷新率。";
+                else if (confirm(live))
                 {
-                    dialog.Text = "VineDock · 显示设置";
-                    dialog.TopMost = true;
-                    dialog.StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
-                    dialog.FormBorderStyle = System.Windows.Forms.FormBorderStyle.FixedDialog;
-                    dialog.MaximizeBox = dialog.MinimizeBox = false;
-                    dialog.ClientSize = new System.Drawing.Size(380,130);
-                    var label = new System.Windows.Forms.Label { Left=18,Top=18,Width=350,Height=50 };
-                    var keep = new System.Windows.Forms.Button { Left=140,Top=80,Width=104,Height=32,Text="保留更改",DialogResult=System.Windows.Forms.DialogResult.OK };
-                    var undo = new System.Windows.Forms.Button { Left=254,Top=80,Width=104,Height=32,Text="还原",DialogResult=System.Windows.Forms.DialogResult.Cancel };
-                    dialog.Controls.AddRange(new System.Windows.Forms.Control[]{label,undo,keep});
-                    dialog.CancelButton = undo; dialog.AcceptButton = undo;
-                    int left = 15;
-                    Action update = delegate { label.Text = "保留 " + mode.Label + " 的显示设置？"+Environment.NewLine+left+" 秒后自动还原"; };
-                    update(); timer.Interval=1000;
-                    timer.Tick += delegate { if (--left <= 0) dialog.Close(); else update(); };
-                    timer.Start();
-                    if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK)
-                        saved = ChangeDisplaySettings(ref candidate, 1) == 0;
-                    return saved;
+                    if (!live.Matches(display.Read(false)))
+                        error="确认期间显示模式已改变，请检查显卡或远程显示设置。";
+                    else
+                    {
+                        // The preview is already active. Explicitly commit that
+                        // exact device mode even when Windows sees no size delta.
+                        code=display.Change(live,Commit);
+                        wrote=code==0 || code==1;
+                        Mode persisted=display.Read(true);
+                        Mode active=display.Read(false);
+                        kept=code==0 && live.Matches(persisted) && live.Matches(active);
+                        if (!kept) error=code==0 ? "保存后显示模式不一致。当前 "+active.Label+"，已保存 "+persisted.Label+"。" :
+                            "Windows 未能保存显示设置（"+code+"）。";
+                    }
                 }
             }
             finally
             {
-                if (preview && !saved) ChangeDisplaySettings(ref old, 0);
-                System.Threading.Interlocked.Exchange(ref switching,0);
-            }
-        }
-
-        static DEVMODE BuildMode(Mode mode)
-        {
-            DEVMODE dm = CurrentDev();
-            dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
-            dm.dmPelsWidth = mode.Width;
-            dm.dmPelsHeight = mode.Height;
-            dm.dmBitsPerPel = 32;
-            dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
-            if (mode.Hz > 0) { dm.dmDisplayFrequency = mode.Hz; dm.dmFields |= DM_DISPLAYFREQUENCY; }
-            return dm;
-        }
-
-        public static int Scale()
-        {
-            PATH_INFO path;
-            if (PrimaryPath(out path))
-            {
-                var info = new DPI_GET();
-                info.header.type = GET_DPI_SCALE;
-                info.header.size = (uint)Marshal.SizeOf(typeof(DPI_GET));
-                info.header.adapterId = path.sourceInfo.adapterId;
-                info.header.id = path.sourceInfo.id;
-                if (GetDpiInfo(ref info) == 0)
+                if (!kept)
                 {
-                    int at = info.current - info.min;
-                    if (at >= 0 && at < ScaleValues.Length) return ScaleValues[at];
+                    bool ok=true;
+                    if (wrote && !previous.Matches(display.Read(true)))
+                        ok=display.Change(previous,Commit)==0 && previous.Matches(display.Read(true));
+                    Mode now=display.Read(false);
+                    if (now.Valid && !old.Matches(now) && (wrote || target.Matches(now)))
+                        ok=(display.Change(old,Preview)==0 && old.Matches(display.Read(false))) && ok;
+                    if (!ok || !now.Valid) error="无法确认已恢复原显示模式，请在 Windows 显示设置中检查。";
                 }
             }
-            IntPtr dc = GetDC(IntPtr.Zero);
+            return error;
+        }
+
+        internal static bool Confirm(string device, Mode mode)
+        {
+            Screen screen=Array.Find(Screen.AllScreens, s => string.Equals(s.DeviceName,device,StringComparison.OrdinalIgnoreCase));
+            if (screen==null) return false;
+            using (var dialog=new DisplayConfirmDialog(screen,mode))
+                return dialog.ShowDialog()==DialogResult.OK;
+        }
+    }
+
+    // 1.0.44: native Windows 11-style display confirmation.
+    // White message area, #F3F3F3 command area, standard 4px-radius buttons and the
+    // system accent colour. All pixels derive from 96-dpi logical units and scale
+    // to the target monitor so 100%–250% DPI keeps the same proportions.
+    sealed class DisplayConfirmDialog : Form
+    {
+        [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd,int attr,ref int value,int size);
+        const int LogicalW=324, LogicalH=200;
+        const int TotalSeconds=15;
+        readonly float scale;
+        readonly DisplayModes.Mode mode;
+        readonly Timer timer=new Timer();
+        readonly Stopwatch clock=new Stopwatch();
+        readonly DisplayActionButton keep,restore;
+        readonly Font titleFont,descFont;
+        readonly Color accent;
+        int lastSeconds=-1;
+
+        internal DisplayConfirmDialog(Screen screen, DisplayModes.Mode mode, float forcedScale = 0f)
+        {
+            this.mode=mode;
+            Rectangle area=screen.WorkingArea;
+            if (forcedScale > 0f) scale=forcedScale;
+            else
+            {
+                float fit=Math.Min((area.Width-24f)/LogicalW,(area.Height-24f)/LogicalH);
+                scale=Math.Max(0.5f,Math.Min(Dpi.Of(screen),fit));
+            }
+            accent=SystemAccentBase();
+
+            Text="VineDock · 显示设置";
+            AutoScaleMode=AutoScaleMode.None;
+            TopMost=true;
+            ShowInTaskbar=false;
+            StartPosition=FormStartPosition.Manual;
+            FormBorderStyle=FormBorderStyle.FixedDialog;
+            MaximizeBox=false;
+            MinimizeBox=false;
+            BackColor=Color.White;
+            DoubleBuffered=true;
+            KeyPreview=true;
+            AccessibleName="VineDock 显示设置";
+            AccessibleRole=AccessibleRole.Dialog;
+
+            titleFont=new Font("Microsoft YaHei UI",20f*scale,FontStyle.Bold,GraphicsUnit.Pixel);
+            descFont=new Font("Microsoft YaHei UI",14f*scale,FontStyle.Regular,GraphicsUnit.Pixel);
+
+            keep=new DisplayActionButton("保留更改",false,accent);
+            restore=new DisplayActionButton("恢复",true,accent);
+            // 保持原生按钮顺序：左“保留更改”（Enter），右“恢复”（Esc / 倒计时结束）。
+            keep.DialogResult=DialogResult.OK;
+            restore.DialogResult=DialogResult.Cancel;
+            keep.Bounds=LR(24,136,132,32);
+            restore.Bounds=LR(168,136,132,32);
+            keep.TabIndex=0;
+            restore.TabIndex=1;
+            Controls.Add(keep);
+            Controls.Add(restore);
+            AcceptButton=keep;
+            CancelButton=restore;
+            ActiveControl=keep;
+
+            ClientSize=new Size(Px(LogicalW),Px(LogicalH));
+            Location=new Point(area.Left+(area.Width-Width)/2,area.Top+(area.Height-Height)/2);
+
+            timer.Interval=200;
+            timer.Tick+=delegate {
+                int leftSec=SecondsLeft();
+                if (leftSec<=0)
+                {
+                    timer.Stop();
+                    if (!IsDisposed) DialogResult=DialogResult.Cancel;
+                    return;
+                }
+                if (leftSec!=lastSeconds)
+                {
+                    lastSeconds=leftSec;
+                    Invalidate();
+                }
+            };
+            Shown+=delegate {
+                lastSeconds=SecondsLeft();
+                clock.Start();
+                timer.Start();
+                Activate();
+                keep.Focus();
+                AccessibleDescription="保留 "+ModeText()+" 的显示设置？在 "+lastSeconds+" 秒内还原为以前的显示器设置。";
+            };
+            FormClosed+=delegate { timer.Stop(); };
+        }
+
+        static Color SystemAccentBase()
+        {
+            if (SystemInformation.HighContrast) return SystemColors.Highlight;
             try
             {
-                int dpi = dc == IntPtr.Zero ? 96 : GetDeviceCaps(dc, LOGPIXELSX);
-                return (int)Math.Round(dpi * 100.0 / 96.0);
+                using (var key=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\DWM"))
+                {
+                    object v=key==null ? null : key.GetValue("AccentColor");
+                    if (v is int)
+                    {
+                        int n=(int)v;
+                        int r=n & 255, g=(n>>8) & 255, b=(n>>16) & 255;
+                        // 原生任务对话框的命令按钮比窗口强调色略深。
+                        return Color.FromArgb(255,(int)Math.Round(r*0.70),(int)Math.Round(g*0.70),(int)Math.Round(b*0.70));
+                    }
+                }
             }
-            finally { if (dc != IntPtr.Zero) ReleaseDC(IntPtr.Zero, dc); }
+            catch { }
+            return Color.FromArgb(0,103,192);
         }
 
-        static bool PrimaryPath(out PATH_INFO path)
+        int Px(float v) { return (int)Math.Round(v*scale); }
+        Rectangle LR(int x,int y,int w,int h) { return new Rectangle(Px(x),Px(y),Px(w),Px(h)); }
+        string ModeText() { return mode.Label+(mode.Hz>1 ? " · "+mode.Hz+" Hz" : ""); }
+        int SecondsLeft()
         {
-            path = new PATH_INFO();
-            uint np, nm;
-            if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, out np, out nm) != 0 || np == 0) return false;
-            var paths = new PATH_INFO[np];
-            var modes = new MODE_INFO[nm];
-            if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, ref np, paths, ref nm, modes, IntPtr.Zero) != 0 || np == 0)
-                return false;
-            string primary = null;
-            try { primary = System.Windows.Forms.Screen.PrimaryScreen.DeviceName; } catch { }
-            for (int i = 0; i < np; i++)
+            int s=(int)Math.Ceiling(TotalSeconds-clock.Elapsed.TotalSeconds);
+            return s<0 ? 0 : s;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g=e.Graphics;
+            g.SmoothingMode=SmoothingMode.AntiAlias;
+            g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            bool hc=SystemInformation.HighContrast;
+            Color ink=hc ? SystemColors.WindowText : Color.FromArgb(26,26,26);
+            Color footer=hc ? SystemColors.Control : Color.FromArgb(243,243,243);
+            Color line=hc ? SystemColors.ControlDark : Color.FromArgb(229,229,229);
+            g.Clear(hc ? SystemColors.Window : BackColor);
+
+            int footerTop=Px(112);
+            using (var b=new SolidBrush(footer)) g.FillRectangle(b,0,footerTop,Width,Height-footerTop);
+            using (var p=new Pen(line,Math.Max(1f,scale))) g.DrawLine(p,0,footerTop,Width,footerTop);
+
+            int leftSec=lastSeconds>0 ? lastSeconds : SecondsLeft();
+            var flags=TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
+                TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis;
+            TextRenderer.DrawText(g,"是否保留这些显示器设置？",titleFont,LR(24,24,280,30),ink,flags);
+            TextRenderer.DrawText(g,"在 "+leftSec+" 秒内还原为以前的显示器设置。",descFont,LR(24,66,280,22),ink,flags);
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            try { int round=2; DwmSetWindowAttribute(Handle,33,ref round,4); } catch { }
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            timer.Stop();
+            timer.Dispose();
+            titleFont.Dispose();
+            descFont.Dispose();
+            base.OnFormClosed(e);
+        }
+    }
+
+    sealed class DisplayActionButton : Button
+    {
+        readonly bool primary;
+        readonly Color accent;
+        bool hover,down;
+
+        internal DisplayActionButton(string text,bool primary,Color accent)
+        {
+            Text=text;
+            this.primary=primary;
+            this.accent=accent;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
+                ControlStyles.SupportsTransparentBackColor,true);
+            FlatStyle=FlatStyle.Flat;
+            FlatAppearance.BorderSize=0;
+            BackColor=Color.Transparent;
+            UseVisualStyleBackColor=false;
+            Cursor=Cursors.Hand;
+            TabStop=true;
+        }
+
+        static GraphicsPath Round(RectangleF r,float radius)
+        {
+            var p=new GraphicsPath();
+            float d=Math.Max(1f,radius*2f);
+            p.AddArc(r.Left,r.Top,d,d,180,90);
+            p.AddArc(r.Right-d,r.Top,d,d,270,90);
+            p.AddArc(r.Right-d,r.Bottom-d,d,d,0,90);
+            p.AddArc(r.Left,r.Bottom-d,d,d,90,90);
+            p.CloseFigure();
+            return p;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g=e.Graphics;
+            g.SmoothingMode=SmoothingMode.AntiAlias;
+            g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            bool hc=SystemInformation.HighContrast;
+            float k=Math.Max(0.5f,Height/32f);
+            g.Clear(Parent!=null ? Parent.BackColor : Color.White);
+            var r=new RectangleF(0.5f,0.5f,Width-1f,Height-1f);
+            Color fill,edge,ink;
+            if (hc)
             {
-                if (primary == null) { path = paths[i]; return true; }
-                var name = new SOURCE_NAME();
-                name.header.type = 1; // DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME
-                name.header.size = (uint)Marshal.SizeOf(typeof(SOURCE_NAME));
-                name.header.adapterId = paths[i].sourceInfo.adapterId;
-                name.header.id = paths[i].sourceInfo.id;
-                if (GetSourceName(ref name) == 0 && name.gdiName == primary) { path = paths[i]; return true; }
+                fill=primary ? SystemColors.Highlight : SystemColors.Control;
+                edge=primary ? SystemColors.Highlight : SystemColors.ControlDark;
+                ink=primary ? SystemColors.HighlightText : SystemColors.ControlText;
             }
-            path = paths[0];
-            return true;
+            else if (primary)
+            {
+                fill=down ? Color.FromArgb((int)(accent.R*0.82),(int)(accent.G*0.82),(int)(accent.B*0.82))
+                    : hover ? Color.FromArgb(Math.Min(255,accent.R+18),Math.Min(255,accent.G+18),Math.Min(255,accent.B+18))
+                    : accent;
+                edge=fill;
+                ink=Color.White;
+            }
+            else
+            {
+                fill=down ? Color.FromArgb(235,235,235) : hover ? Color.FromArgb(249,249,249) : Color.White;
+                edge=Color.FromArgb(208,208,208);
+                ink=Color.FromArgb(26,26,26);
+            }
+            using (var path=Round(r,4f*k))
+            {
+                using (var b=new SolidBrush(fill)) g.FillPath(b,path);
+                using (var p=new Pen(edge,Math.Max(1f,k))) g.DrawPath(p,path);
+            }
+            var font=new Font("Microsoft YaHei UI",14f*k,FontStyle.Regular,GraphicsUnit.Pixel);
+            try
+            {
+                var flags=TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+                    TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+                TextRenderer.DrawText(g,Text,font,ClientRectangle,ink,flags);
+                if (Focused && ShowFocusCues)
+                {
+                    var ring=new RectangleF(2.5f*k,2.5f*k,Width-5f*k,Height-5f*k);
+                    using (var path=Round(ring,2.5f*k))
+                    using (var p=new Pen(primary && !hc ? Color.FromArgb(235,255,255,255) : SystemColors.ControlText,1.5f*k))
+                        g.DrawPath(p,path);
+                }
+            }
+            finally { font.Dispose(); }
         }
 
-        public static bool SetScale(int percent)
-        {
-            int at = Array.IndexOf(ScaleValues, percent);
-            if (at < 0) return false;
-            PATH_INFO path;
-            if (!PrimaryPath(out path)) return false;
-            var info = new DPI_GET();
-            info.header.type = GET_DPI_SCALE;
-            info.header.size = (uint)Marshal.SizeOf(typeof(DPI_GET));
-            info.header.adapterId = path.sourceInfo.adapterId;
-            info.header.id = path.sourceInfo.id;
-            if (GetDpiInfo(ref info) != 0) return false;
-            int rel = at + info.min;
-            if (rel < info.min || rel > info.max) return false;
-            if (rel == info.current) return true;
-            var set = new DPI_SET();
-            set.header.type = SET_DPI_SCALE;
-            set.header.size = (uint)Marshal.SizeOf(typeof(DPI_SET));
-            set.header.adapterId = path.sourceInfo.adapterId;
-            set.header.id = path.sourceInfo.id;
-            set.relativeScale = rel;
-            return SetDpiInfo(ref set) == 0;
-        }
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hover=true; Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover=false; down=false; Invalidate(); }
+        protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button==MouseButtons.Left) { down=true; Invalidate(); } }
+        protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); down=false; Invalidate(); }
+        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
     }
 }

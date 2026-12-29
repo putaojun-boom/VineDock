@@ -31,6 +31,8 @@ namespace VineWidget
         Point itemStart;
         Point dragCursor;
         Point dragOrigin;
+        Size dragSize;
+        bool placing;
         bool snappedX;
         bool snappedY;
         Rectangle resizeStartBounds;
@@ -85,8 +87,7 @@ namespace VineWidget
 
         void DropGlassBackdrop()
         {
-            if (glassBlur != null) { glassBlur.Dispose(); glassBlur = null; }
-            if (glassSharp != null) { glassSharp.Dispose(); glassSharp = null; }
+            VineDock.LiquidGlass.ReleaseBackdrop(ref glassBlur, ref glassSharp);
             glassBounds = Rectangle.Empty;
         }
 
@@ -103,8 +104,11 @@ namespace VineWidget
 
                 // Show the wallpaper for the single frame the capture reads.
                 ClearSurface();
-                try { DwmFlush(); } catch { }
-                System.Threading.Thread.Sleep(16);
+                // A successful flush already waited for the compositor. An extra
+                // sleep here delayed every card in turn on a switch to glass.
+                bool flushed;
+                try { flushed = DwmFlush() == 0; } catch { flushed = false; }
+                if (!flushed) System.Threading.Thread.Sleep(16);
 
                 float s = DpiScale <= 0.1f ? 1f : DpiScale;
                 int lw = Math.Max(4, (int)Math.Round(area.Width / s));
@@ -117,21 +121,7 @@ namespace VineWidget
                         g.CopyFromScreen(cap.Location, Point.Empty, cap.Size);
 
                     using (Bitmap big = VineDock.GlassPanel.BlurBitmap(shot, 40))
-                    {
-                        Bitmap blur = new Bitmap(lw, lh, PixelFormat.Format32bppPArgb);
-                        using (Graphics g = Graphics.FromImage(blur))
-                            g.DrawImage(big, new Rectangle(0, 0, lw, lh), from, GraphicsUnit.Pixel);
-                        if (glassBlur != null) glassBlur.Dispose();
-                        glassBlur = blur;
-                    }
-
-                    // The sharp copy is only magnified by the narrow lens bevel, so edges in
-                    // the wallpaper bend there instead of just darkening.
-                    Bitmap sharp = new Bitmap(lw, lh, PixelFormat.Format32bppPArgb);
-                    using (Graphics g = Graphics.FromImage(sharp))
-                        g.DrawImage(shot, new Rectangle(0, 0, lw, lh), from, GraphicsUnit.Pixel);
-                    if (glassSharp != null) glassSharp.Dispose();
-                    glassSharp = sharp;
+                        VineDock.LiquidGlass.ReplaceBackdrop(ref glassBlur, ref glassSharp, big, shot, from, new Size(lw, lh));
                 }
                 glassBounds = area;
             }
@@ -202,11 +192,40 @@ namespace VineWidget
 
         public bool IsParked { get { return slipDir != 0 && slip > 0.5f; } }
 
+        internal Rectangle RestBounds { get { return baseBounds; } }
+        internal Rectangle CardWork { get { return CardDisplay.WorkArea(Screen.FromRectangle(baseBounds)); } }
+
+        protected override void OnDisplayScale(float previous, Rectangle suggested)
+        {
+            DropGlassBackdrop();
+            if (placing) return;
+            float ratio = DpiScale / previous;
+            minSize = new Size((int)Math.Round(minSize.Width*ratio), (int)Math.Round(minSize.Height*ratio));
+            if (dragging)
+            {
+                suggested.Location = DragPosition(Cursor.Position, suggested.Size);
+                Bounds = suggested;
+            }
+            else
+            {
+                baseBounds = CardDisplay.Fit(suggested,CardDisplay.WorkArea(Screen.FromRectangle(suggested)));
+                ApplySlip();
+            }
+            if (Visible) Render();
+        }
+
+        Point DragPosition(Point cursor, Size size)
+        {
+            return new Point(cursor.X-(int)Math.Round((dragCursor.X-dragOrigin.X)*size.Width/(double)Math.Max(1,dragSize.Width)),
+                cursor.Y-(int)Math.Round((dragCursor.Y-dragOrigin.Y)*size.Height/(double)Math.Max(1,dragSize.Height)));
+        }
+
         public void Place(Rectangle bounds)
         {
-            if (dragging) return;
-            baseBounds = bounds;
-            ApplySlip();
+            if (dragging || resizing) return;
+            placing = true;
+            try { baseBounds = bounds; ApplySlip(); }
+            finally { placing = false; }
         }
 
         void ApplySlip()
@@ -221,6 +240,16 @@ namespace VineWidget
             {
                 if (baseBounds.Left <= wa.Left + SlipEdge) dir = -1;
                 else if (baseBounds.Right >= wa.Right - SlipEdge) dir = 1;
+            }
+            // A shared bezel is not a hiding place. Moving the hidden portion
+            // onto the neighbouring monitor would also change the window DPI.
+            if (dir != 0)
+            {
+                Rectangle parked = baseBounds;
+                parked.Offset(dir * Math.Max(0,baseBounds.Width-SlipPeek), 0);
+                Screen owner = Screen.FromRectangle(baseBounds);
+                foreach (Screen other in Screen.AllScreens)
+                    if (other.DeviceName != owner.DeviceName && other.Bounds.IntersectsWith(parked)) { dir = 0; break; }
             }
             if (dir != slipDir)
             {
@@ -618,7 +647,7 @@ namespace VineWidget
             {
                 dragging = false;
                 moved = false;
-                Location = dragOrigin;
+                Bounds = new Rectangle(dragOrigin,dragSize);
             }
             snappedX = false;
             snappedY = false;
@@ -701,6 +730,7 @@ namespace VineWidget
                 moved = false;
                 dragCursor = Cursor.Position;
                 dragOrigin = Location;
+                dragSize = Size;
                 Capture = true;
                 StartDragEscWatch();
             }
@@ -757,13 +787,13 @@ namespace VineWidget
                     // columns need. Width, columns and height all come from the same tile
                     // grid, so the frame can never be wider than its grid (a black strip on
                     // the right) or taller than its last row (a black slab at the bottom).
-                    int snappedW = painter.ShelfCardWidth(def.Id, w);
+                    int snappedW = painter.ShelfCardWidth(def.Id, w, dpi);
                     if (snappedW > 0)
                     {
                         w = Math.Max(minW, snappedW);
                         resizeGuideX = null;
                     }
-                    int contentH = painter.ShelfCardHeight(def.Id, w);
+                    int contentH = painter.ShelfCardHeight(def.Id, w, dpi, CardWork.Height);
                     if (contentH > 0)
                     {
                         h = contentH;
@@ -801,7 +831,7 @@ namespace VineWidget
 
             // Magnetic alignment against the other visible cards. The two thin
             // guide strips are shown only while an edge/centre actually locks on.
-            Rectangle proposed = new Rectangle(dragOrigin.X + moveX, dragOrigin.Y + moveY, Width, Height);
+            Rectangle proposed = new Rectangle(DragPosition(moveCursor, Size), Size);
             List<Rectangle> others = painter.VisibleCardBounds(def.Id);
             int tolerance = Math.Max(4, (int)Math.Round(9f * Math.Max(1f, DpiScale)));
             int? guideX, guideY;
@@ -892,17 +922,13 @@ namespace VineWidget
                 if (resized)
                 {
                     float zoom = Math.Max(0.70f, Config.Scale);
-                    // Persist the settled size after the shelf has been fitted to its
-                    // items, so the next launch starts from the content height instead
-                    // of resurrecting the height the user dragged out by hand.
-                    // Persist the settled size in "100% physical pixels": the global
-                    // 组件大小 slider multiplies it directly, without applying the DPI
-                    // factor a second time (which made a resized card jump 1.5x).
-                    if (ShelfCard) painter.FitShelfCard(def.Id);
-                    // 1.9.14: sizes are stored as design pixels against the 4K canvas, so the
-                    // resolution factor is divided out here and restored on the way back.
+                    // Shelf height already follows the column count during resize.
+                    // Save the new geometry before a content refresh can restore the old size.
+                    baseBounds = CardDisplay.Fit(Bounds,CardDisplay.WorkArea(Screen.FromRectangle(Bounds)));
+                    Bounds = baseBounds;
                     Config.RememberLayout();
-                    Config.StoreSize(def.Id, Width, Height, zoom);
+                    Config.StoreSize(def.Id, Width, Height, zoom, DpiScale / painter.DpiScale);
+                    if (ShelfCard) painter.FitShelfCard(def.Id);
                     Render();
                 }
                 return;
@@ -920,22 +946,20 @@ namespace VineWidget
                 Point p = Location;
                 if (!snappedX) p.X = (int)Math.Round(p.X / 8f) * 8;
                 if (!snappedY) p.Y = (int)Math.Round(p.Y / 8f) * 8;
-                Location = p;
-                // The card now owns its own coordinates, so the slip logic has to re-measure the
-                // bezel from the new spot. A short grace period keeps it from parking itself the
-                // instant the mouse is released at the edge.
-                baseBounds = new Rectangle(p.X, p.Y, Width, Height);
+                Rectangle drop = new Rectangle(p, Size);
+                Screen target = Screen.FromRectangle(drop);
+                baseBounds = CardDisplay.Fit(drop, CardDisplay.WorkArea(target));
                 slip = 0f;
                 slipTarget = 0f;
                 // Dropped on the bezel? Then this card learns to slide away there; dropped
                 // anywhere else, it forgets the trick and stays fully visible.
-                Rectangle slipArea = Screen.FromRectangle(baseBounds).WorkingArea;
+                Rectangle slipArea = target.WorkingArea;
                 bool edgeDrop = baseBounds.Left <= slipArea.Left + SlipEdge ||
                     baseBounds.Right >= slipArea.Right - SlipEdge;
                 Config.RememberLayout();
-                Config.StoreDrop(def.Id, baseBounds.Location, edgeDrop);
-                ApplySlip();
+                Config.StoreDrop(def.Id, baseBounds.Location, target, edgeDrop);
                 slipFreeAt = DateTime.Now.AddMilliseconds(900);
+                ApplySlip();
                 // 1.8.2: the pin is gone, so dragging is the only way to place a card. Always save
                 // the spot and switch hand layout on — otherwise the card springs back on restart
                 // and the drag looks broken. Cards that were never dragged keep their rail slot.

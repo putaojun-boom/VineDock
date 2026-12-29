@@ -1,17 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Drawing.Text;
 using System.Globalization;
-using System.IO;
-using System.Linq;
-using System.Net;
-using System.Text;
-using System.Text.RegularExpressions;
-using System.Threading.Tasks;
-using System.Web.Script.Serialization;
-using System.Windows.Forms;
 
 namespace VineDock
 {
@@ -54,7 +43,7 @@ namespace VineDock
                         return on;
                     }
                 }
-                return SetCfg.GetBool("island-enabled", true);
+                return SetCfg.ParseBool(v, true);
             }
         }
         public static bool WordLyrics { get { return SetCfg.GetBool("island-word-lyrics", true); } }
@@ -127,17 +116,13 @@ namespace VineDock
 
         public static void Reset()
         {
-            SetCfg.Set("island-skin", null, false);
-            SetCfg.Set("island-shape", null, false);
-            SetCfg.Set("island-size", null, false);
-            SetCfg.Set("island-dock", null, false);
-            SetCfg.Set("island-offset", null, false);
-            SetCfg.Set("island-topbar-fit", null, false);
-            SetCfg.Set("island-material", null, false);
-            SetCfg.Set("island-panel-lyrics", null, false);
-            SetCfg.Set("island-word-lyrics", null, false);
-            SetCfg.Set("island-collapsed-lyrics", null, false);
-            SetCfg.Set("island-enabled", null, false);
+            SetCfg.StoreOptions(new Dictionary<string, string>
+            {
+                {"island-skin", null}, {"island-shape", null}, {"island-size", null},
+                {"island-dock", null}, {"island-offset", null}, {"island-topbar-fit", null},
+                {"island-material", null}, {"island-panel-lyrics", null}, {"island-word-lyrics", null},
+                {"island-collapsed-lyrics", null}, {"island-enabled", null}
+            });
         }
     }
 }

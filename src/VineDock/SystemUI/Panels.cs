@@ -138,8 +138,7 @@ namespace VineDock
         readonly Font tileTitle = Typography.Heading();
         readonly ImageAttributes fade = new ImageAttributes();
         readonly FrameClock clock = new FrameClock();
-        readonly Stopwatch fadeWatch = Stopwatch.StartNew(); // times the menu-style fade; no blur window, the panel is opaque
-        double fadeStart;
+        readonly ColorMatrix fadeMatrix = new ColorMatrix();
 
         List<PanelRow> rows;
         bool glass;                       // Control Center: transparent window, every tile is its own glass
@@ -197,6 +196,7 @@ namespace VineDock
         Spring open = new Spring(0);
         bool closing;
         int ticks;
+        PanelPlayback playback;
         bool settledLast;
         int perfVersion;
         bool wasDown, wasLeftDown, wasEscape, primed;
@@ -212,6 +212,7 @@ namespace VineDock
             // 1.6.20: the logical width, so a rebuild at a smaller PanelRow.Scale can re-derive it.
             this.baseWidth = (int)Math.Round(width / Math.Max(0.2f, PanelRow.Scale));
             this.rows = rows;
+            if (rows.Any(row => row.Kind == RowKind.Media)) playback = new PanelPlayback();
             this.anchor = anchor;
             this.barHeight = barHeight;
             this.closed = closed;
@@ -246,7 +247,6 @@ namespace VineDock
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            fadeStart = fadeWatch.Elapsed.TotalMilliseconds;
             Compose();
         }
 
@@ -255,7 +255,6 @@ namespace VineDock
             try { if (ExitWatchCts != null) ExitWatchCts.Cancel(); } catch { }
             timer.Stop();
             if (vd != null) vd.Dispose();
-            LiquidGlass.ClearCaches();
             base.OnFormClosed(e);
             MemTrim.Soon(400);
             if (closed != null) closed();
@@ -270,8 +269,7 @@ namespace VineDock
                 fade.Dispose();
                 if (content != null) content.Dispose();
                 if (surface != null) surface.Dispose();
-                if (backdrop != null) backdrop.Dispose();
-                if (backdropSharp != null) backdropSharp.Dispose();
+                LiquidGlass.ReleaseBackdrop(ref backdrop, ref backdropSharp);
             }
             base.Dispose(disposing);
         }
@@ -292,6 +290,8 @@ namespace VineDock
                 }
             }
             rows = newRows;
+            if (!rows.Any(row => row.Kind == RowKind.Media)) playback = null;
+            else if (playback == null) playback = new PanelPlayback();
             hover = -1;
             Relayout(false);
             Compose();
@@ -326,25 +326,13 @@ namespace VineDock
                 {
                     using (Graphics g = Graphics.FromImage(shot))
                         g.CopyFromScreen(cap.Location, Point.Empty, cap.Size);
+                    var from = new Rectangle(backdropRect.Left - cap.Left, backdropRect.Top - cap.Top,
+                                             backdropRect.Width, backdropRect.Height);
                     using (Bitmap big = BlurBitmap(shot))
-                    {
-                        var crop = new Bitmap(backdropRect.Width, backdropRect.Height, PixelFormat.Format32bppPArgb);
-                        using (Graphics cg = Graphics.FromImage(crop))
-                            cg.DrawImage(big, new Rectangle(0, 0, crop.Width, crop.Height), new Rectangle(backdropRect.Left - cap.Left, backdropRect.Top - cap.Top, crop.Width, crop.Height), GraphicsUnit.Pixel);
-                        backdrop = crop;
-                    }
-                    // Keep a sharp crop too. The blurred bitmap carries the colour and the
-                    // frost; the sharp one is what the lens ring magnifies, so edges in the
-                    // wallpaper visibly bend instead of just darkening.
-                    if (backdropSharp != null) { backdropSharp.Dispose(); backdropSharp = null; }
-                    var sharp = new Bitmap(backdropRect.Width, backdropRect.Height, PixelFormat.Format32bppPArgb);
-                    using (Graphics sg = Graphics.FromImage(sharp))
-                        sg.DrawImage(shot, new Rectangle(0, 0, sharp.Width, sharp.Height),
-                            new Rectangle(backdropRect.Left - cap.Left, backdropRect.Top - cap.Top, sharp.Width, sharp.Height), GraphicsUnit.Pixel);
-                    backdropSharp = sharp;
+                        LiquidGlass.ReplaceBackdrop(ref backdrop, ref backdropSharp, big, shot, from, backdropRect.Size);
                 }
             }
-            catch { backdrop = null; }
+            catch { LiquidGlass.ReleaseBackdrop(ref backdrop, ref backdropSharp); }
         }
 
         internal static Bitmap BlurBitmap(Bitmap src, int divisor = 20, Rectangle? region = null)
@@ -354,26 +342,29 @@ namespace VineDock
             int sw = Math.Max(1, src.Width / divisor), sh = Math.Max(1, src.Height / divisor);
             int mw = Math.Max(sw, src.Width / 8), mh = Math.Max(sh, src.Height / 8);
             Bitmap cur = new Bitmap(src.Width, src.Height, PixelFormat.Format32bppPArgb);
-            using (var mid = new Bitmap(mw, mh, PixelFormat.Format32bppPArgb))
-            using (var small = new Bitmap(sw, sh, PixelFormat.Format32bppPArgb))
+            try
             {
-                using (Graphics g = Graphics.FromImage(mid)) { g.InterpolationMode = InterpolationMode.HighQualityBilinear; g.PixelOffsetMode = PixelOffsetMode.HighQuality; g.DrawImage(src, new Rectangle(0, 0, mw, mh)); }
-                using (Graphics g = Graphics.FromImage(small)) { g.InterpolationMode = InterpolationMode.HighQualityBilinear; g.PixelOffsetMode = PixelOffsetMode.HighQuality; g.DrawImage(mid, new Rectangle(0, 0, sw, sh)); }
-                using (Graphics g = Graphics.FromImage(cur))
+                using (var mid = new Bitmap(mw, mh, PixelFormat.Format32bppPArgb))
+                using (var small = new Bitmap(sw, sh, PixelFormat.Format32bppPArgb))
                 {
-                    g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                    if (region == null) g.DrawImage(small, new Rectangle(0, 0, src.Width, src.Height));
-                    else
-                    {   // only the part that will be seen: the glass panel
-                        Rectangle rg = Rectangle.Intersect(region.Value, new Rectangle(0, 0, src.Width, src.Height));
-                        float fx = (float)sw / src.Width, fy = (float)sh / src.Height;
-                        g.SetClip(rg);
-                        g.DrawImage(small, new Rectangle(0, 0, src.Width, src.Height), 0, 0, sw, sh, GraphicsUnit.Pixel);
+                    using (Graphics g = Graphics.FromImage(mid)) { g.InterpolationMode = InterpolationMode.HighQualityBilinear; g.PixelOffsetMode = PixelOffsetMode.HighQuality; g.DrawImage(src, new Rectangle(0, 0, mw, mh)); }
+                    using (Graphics g = Graphics.FromImage(small)) { g.InterpolationMode = InterpolationMode.HighQualityBilinear; g.PixelOffsetMode = PixelOffsetMode.HighQuality; g.DrawImage(mid, new Rectangle(0, 0, sw, sh)); }
+                    using (Graphics g = Graphics.FromImage(cur))
+                    {
+                        g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                        if (region == null) g.DrawImage(small, new Rectangle(0, 0, src.Width, src.Height));
+                        else
+                        {   // only the part that will be seen: the glass panel
+                            Rectangle rg = Rectangle.Intersect(region.Value, new Rectangle(0, 0, src.Width, src.Height));
+                            g.SetClip(rg);
+                            g.DrawImage(small, new Rectangle(0, 0, src.Width, src.Height), 0, 0, sw, sh, GraphicsUnit.Pixel);
+                        }
                     }
                 }
+                AcrylicFinish(cur, region);
+                return cur;
             }
-            AcrylicFinish(cur, region);
-            return cur;
+            catch { cur.Dispose(); throw; }
         }
 
         // Windows acrylic's last steps after the blur: a saturation boost (~1.25) and a faint noise layer.
@@ -417,7 +408,6 @@ namespace VineDock
             dragRow = null;
             dragActive = false;
             Capture = false;
-            fadeStart = fadeWatch.Elapsed.TotalMilliseconds;
             clock.Reset();
             if (!vd.Active) { timer.Stop(); vd.Wake(); }
         }
@@ -824,7 +814,7 @@ namespace VineDock
             float rad = Math.Min(rc.Height / 2f, Sx(16));
             GlassBase(g, rc, rad, hot);
             Color fg = Color.White;
-            MediaInfo m = Feed.Media;
+            MediaInfo m = playback == null ? null : playback.Current;
             int pad = Sx(16), art = Sx(48);
             Rectangle ar = new Rectangle(rc.Left + pad, rc.Top + (rc.Height - art) / 2, art, art);
 
@@ -860,16 +850,16 @@ namespace VineDock
             r.Hits.Clear();
             float cy = rc.Top + rc.Height / 2f;
             float[] bx = { rc.Right - Sx(83), rc.Right - Sx(51), rc.Right - Sx(19) };
-            bool playing = m != null && MediaFeed.DisplayPlaying;
+            bool playing = m != null && MediaFeed.DisplayPlayingFor(m);
             for (int i = 0; i < 3; i++)
             {
                 using (var b = new SolidBrush(Color.FromArgb(40, 255, 255, 255)))
                     g.FillEllipse(b, bx[i] - Sx(13), cy - Sx(13), Sx(26), Sx(26));
                 CcGlyphs.Draw(g, i == 0 ? "backward" : i == 2 ? "forward" : (playing ? "pause" : "play"), bx[i], cy, PanelRow.Scale * 0.86f, fg);
             }
-            r.Hits.Add(new KeyValuePair<Rectangle, Action>(new Rectangle((int)bx[0] - Sx(16), (int)cy - Sx(22), Sx(32), Sx(44)), () => MediaFeed.Previous()));
-            r.Hits.Add(new KeyValuePair<Rectangle, Action>(new Rectangle((int)bx[1] - Sx(16), (int)cy - Sx(22), Sx(32), Sx(44)), () => MediaFeed.TogglePlayPause(m == null ? null : m.Source, MediaFeed.DisplayPlayingFor(m))));
-            r.Hits.Add(new KeyValuePair<Rectangle, Action>(new Rectangle((int)bx[2] - Sx(16), (int)cy - Sx(22), Sx(32), Sx(44)), () => MediaFeed.Next()));
+            r.Hits.Add(new KeyValuePair<Rectangle, Action>(new Rectangle((int)bx[0] - Sx(16), (int)cy - Sx(22), Sx(32), Sx(44)), () => MediaFeed.Previous(m)));
+            r.Hits.Add(new KeyValuePair<Rectangle, Action>(new Rectangle((int)bx[1] - Sx(16), (int)cy - Sx(22), Sx(32), Sx(44)), () => MediaFeed.TogglePlayPause(m)));
+            r.Hits.Add(new KeyValuePair<Rectangle, Action>(new Rectangle((int)bx[2] - Sx(16), (int)cy - Sx(22), Sx(32), Sx(44)), () => MediaFeed.Next(m)));
         }
 
         void DrawGlassSlider(Graphics g, PanelRow r, bool hot)
@@ -902,6 +892,7 @@ namespace VineDock
         {
             using (Graphics g = Graphics.FromImage(content))
             {
+                g.Clear(Color.Transparent);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 Typography.Prepare(g);
@@ -949,12 +940,12 @@ namespace VineDock
         {
             float oldReveal = LiquidGlass.Reveal;
             LiquidGlass.Reveal = (float)Math.Max(0, Math.Min(1, open.Value));
-            var sw = Stopwatch.StartNew();
+            long started = Stopwatch.GetTimestamp();
             try { RenderContentCore(); }
             finally
             {
                 LiquidGlass.Reveal = oldReveal;
-                GlassPerf.ReportFrame(sw.Elapsed.TotalMilliseconds);
+                GlassPerf.ReportFrame((Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency);
             }
         }
 
@@ -964,13 +955,6 @@ namespace VineDock
             {
                 if (content != null) content.Dispose();
                 content = new Bitmap(Width, Height, PixelFormat.Format32bppPArgb); // premultiplied = fastest to blit
-            }
-            else
-            {
-                // Reuse the surface while a panel is animating/hovering: allocating a
-                // new full-size bitmap every frame was the main GC spike in the old
-                // panel loop.
-                using (Graphics cg = Graphics.FromImage(content)) cg.Clear(Color.Transparent);
             }
             if (glass) { RenderGlass(); return; }
 
@@ -982,6 +966,7 @@ namespace VineDock
 
             using (Graphics g = Graphics.FromImage(content))
             {
+                g.Clear(Color.Transparent);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 Typography.Prepare(g);
 
@@ -1206,9 +1191,6 @@ namespace VineDock
             float scale = 0.965f + 0.035f * p;
             float ox = anchor.X - Left, oy = Gutter;
 
-            var m = new ColorMatrix { Matrix00 = 1, Matrix11 = 1, Matrix22 = 1, Matrix33 = alpha, Matrix44 = 1 };
-            fade.SetColorMatrix(m);
-
             using (Graphics g = surface.Begin())
             {
                 g.InterpolationMode = InterpolationMode.HighQualityBilinear;
@@ -1217,7 +1199,12 @@ namespace VineDock
                 g.TranslateTransform(-ox, -oy);
                 // Settled and fully opaque: a plain copy is much cheaper than a color-matrix blit.
                 if (alpha >= 0.999f && Math.Abs(scale - 1f) < 0.0005f) g.DrawImageUnscaled(content, 0, 0);
-                else g.DrawImage(content, new Rectangle(0, 0, Width, Height), 0, 0, Width, Height, GraphicsUnit.Pixel, fade);
+                else
+                {
+                    fadeMatrix.Matrix33 = alpha;
+                    fade.SetColorMatrix(fadeMatrix);
+                    g.DrawImage(content, new Rectangle(0, 0, Width, Height), 0, 0, Width, Height, GraphicsUnit.Pixel, fade);
+                }
 
                 if (dragRow != null && dragActive)
                 {
@@ -1265,6 +1252,7 @@ namespace VineDock
             // dragging, so the old polling below had nothing to follow.  Start the drag from the
             // physical button edge as well, but only when the pointer is actually on a slider.
             bool left = LeftHeld();
+            bool redraw = false;
             if (settled && !closing && dragging == null && left && !wasLeftDown && open.Value >= 0.999
                 && Bounds.Contains(Cursor.Position))
             {
@@ -1275,7 +1263,7 @@ namespace VineDock
                     if (r.Extra != null && r.ExtraRect.Contains(local)) continue;
                     dragging = r;
                     try { Capture = true; } catch { }
-                    SetSlider(r, local.X);
+                    redraw = UpdateSlider(r, Track(r), local.X, true);
                     break;
                 }
             }
@@ -1285,57 +1273,44 @@ namespace VineDock
             // release from the physical button state, and never gate that check on the fade having
             // settled: a panel that starts closing mid-drag used to keep `dragging` alive, so the next
             // open let the slider follow the bare pointer.
-            if (dragging != null && !LeftHeld())
-            {
-                PanelRow row = dragging;
-                dragging = null;
-                Capture = false;
-                if (row.Committed != null) { try { row.Committed(row.Value); } catch { } }
-            }
-            if (settled && open.Value >= 0.999 && dragging != null)
-            {
-                SetSlider(dragging, InPanel(PointToClient(Cursor.Position)).X);
-            }
+            if (dragging != null && !left) EndSlider();
+            if (!redraw && settled && open.Value >= 0.999 && dragging != null)
+                redraw = UpdateSlider(dragging, Track(dragging), InPanel(PointToClient(Cursor.Position)).X, false);
 
             bool tilesMoved = StepTiles(dt);
+            if (playback != null && !closing)
+                tilesMoved |= playback.Update(Environment.TickCount, Visible && !GameMode.On);
             tilesMoved |= StepLayout(dt);
-            if (tilesMoved) RenderContent();
-            // While the spring is moving, re-bake the sheet so the rim, refraction and
-            // alpha all follow the same curve. Once settled the cached bitmap is reused.
-            if (!settled && LiquidGlass.Active)
-            {
-                RenderContent();
-                Compose();
-            }
-            else if (!settled || dragging != null || tilesMoved) Compose(); // nothing to redraw while the panel just sits there
-            if (settled && !settledLast)
-            {
-                RenderContent();
-                Compose();
-            }
+            // Collect the changes first. The spring, playback, hover and spinner can
+            // advance together, but only the final composition reaches the monitor.
+            if (settled || ticks % 2 == 0) redraw |= PollInput(left);
+            redraw |= tilesMoved || (settled && !settledLast) || (!settled && LiquidGlass.Active);
             settledLast = settled;
             if (GlassPerf.Version != perfVersion)
             {
                 perfVersion = GlassPerf.Version;
-                RenderContent();
-                Compose();
+                redraw = true;
             }
-            if (settled && dragging == null && !tilesMoved) { if (vd.Active) vd.Sleep(); timer.Interval = 15; if (!timer.Enabled) timer.Start(); }
-            else if (!vd.Active) { timer.Stop(); vd.Wake(); } // moving: one step per refresh of this monitor
-
-            // The liquid highlight drifts even when the pointer is still. 8 fps on the
-            // already-composited panel bitmap is enough to read as flow without a new
-            // animation loop or a second background capture. The governor turns this
-            // loop off as soon as the material falls back to static frost.
-            if (settled && !closing && LiquidGlass.Active && !GlassPerf.Degraded && ticks % 12 == 0)
+            if (settled && !closing)
             {
-                RenderContent();
-                Compose();
+                if (ticks % 12 == 0 && LiquidGlass.Active && !GlassPerf.Degraded) redraw = true;
+                int frame = SpinFrame;
+                if (spinShown != frame)
+                {
+                    spinShown = frame;
+                    foreach (PanelRow row in rows)
+                        if (row.Spin) { redraw = true; break; }
+                }
             }
+            if (redraw) RenderContent();
+            if (redraw || !settled) Compose();
 
-            if (settled && !closing && rows.Any(r => r.Spin) && spinShown != SpinFrame) { spinShown = SpinFrame; RenderContent(); Compose(); }
-
-            if (settled || ticks % 2 == 0) PollInput(); // every tick once idle, so a quick tap outside is not missed
+            if (settled && !closing && dragging == null && !tilesMoved)
+            {
+                if (vd.Active) vd.Sleep();
+                if (!timer.Enabled) { timer.Interval = 15; timer.Start(); }
+            }
+            else if (!vd.Active) { timer.Stop(); vd.Wake(); }
         }
 
         // Glass layout: rows glide to their new place and size (soft ease-out) after a reorder, resize or add/remove.
@@ -1348,11 +1323,12 @@ namespace VineDock
             {
                 if (!r.HasShown || r.Fixed.IsEmpty) continue;
                 RectangleF t = r.Fixed, s = r.Shown;
+                if (s == t) continue;
+                moved = true;
                 if (Math.Abs(t.X - s.X) + Math.Abs(t.Y - s.Y) + Math.Abs(t.Width - s.Width) + Math.Abs(t.Height - s.Height) < 0.6f) s = t;
                 else
                 {
                     s = new RectangleF(s.X + (t.X - s.X) * (float)k, s.Y + (t.Y - s.Y) * (float)k, s.Width + (t.Width - s.Width) * (float)k, s.Height + (t.Height - s.Height) * (float)k);
-                    moved = true;
                 }
                 r.Shown = s;
                 r.Rect = new Rectangle(Gutter + (int)Math.Round(s.X), Gutter + (int)Math.Round(s.Y), (int)Math.Round(s.Width), (int)Math.Round(s.Height));
@@ -1368,8 +1344,9 @@ namespace VineDock
             {
                 if (r.Kind != RowKind.Tile) continue;
                 double target = r.Active ? 1 : 0;
-                if (Math.Abs(target - r.Anim) < 0.002) { r.Anim = target; continue; }
-                r.Anim += (target - r.Anim) * (1 - Math.Exp(-dt * 14)); // about a quarter second
+                if (target == r.Anim) continue;
+                if (Math.Abs(target - r.Anim) < 0.002) r.Anim = target;
+                else r.Anim += (target - r.Anim) * (1 - Math.Exp(-dt * 14));
                 moved = true;
             }
             return moved;
@@ -1418,7 +1395,7 @@ namespace VineDock
             CcGlyphs.Draw(g, glyph, ic.Left + ic.Width / 2f, ic.Top + ic.Height / 2f, ic.Width / 36f, c);
         }
 
-        void PollInput()
+        bool PollInput(bool left)
         {
             NativeMethods.POINT p;
             NativeMethods.GetCursorPos(out p);
@@ -1428,14 +1405,14 @@ namespace VineDock
             if (escape && !wasEscape) BeginClose();
             wasEscape = escape;
 
-            bool down = (Win32.GetAsyncKeyState(0x01) & 0x8000) != 0 || (Win32.GetAsyncKeyState(0x02) & 0x8000) != 0;
+            bool down = left || (Win32.GetAsyncKeyState(0x02) & 0x8000) != 0;
             // A panel opened by a click elsewhere (control centre row, menu item) must not die on the
             // very press that opened it: prime the edge detector, and ignore outside clicks for a moment.
             if (!primed) { primed = true; wasDown = down; wasEscape = escape; }
             if (down && !wasDown && unchecked(Environment.TickCount - shownAt) > 320 && !Bounds.Contains(screen) && screen.Y >= barHeight) BeginClose();
             wasDown = down;
 
-            if (dragging != null) return;
+            if (dragging != null) return false;
             int index = -1;
             if (Bounds.Contains(screen) && open.Value > 0.9)
             {
@@ -1443,12 +1420,9 @@ namespace VineDock
                 for (int i = 0; i < rows.Count; i++)
                     if (rows[i].Interactive && rows[i].Rect.Contains(local)) { index = i; break; }
             }
-            if (index != hover)
-            {
-                hover = index;
-                RenderContent();
-                Compose();
-            }
+            if (index == hover) return false;
+            hover = index;
+            return true;
         }
 
         // ---------- mouse ----------
@@ -1468,32 +1442,47 @@ namespace VineDock
         protected override void OnMouseCaptureChanged(EventArgs e)
         {
             base.OnMouseCaptureChanged(e);
-            if (Capture || dragging == null || LeftHeld()) return;
+            if (!Capture && dragging != null && !LeftHeld()) EndSlider();
+        }
+
+        void EndSlider()
+        {
             PanelRow row = dragging;
             dragging = null;
+            if (Capture) Capture = false;
             if (row.Committed != null) { try { row.Committed(row.Value); } catch { } }
         }
 
-        void SetSlider(PanelRow r, int x)
+        internal static bool UpdateSlider(PanelRow row, Rectangle track, int x, bool first)
         {
-            Rectangle track = Track(r);
-            r.Value = Math.Max(0, Math.Min(1, (x - track.Left) / (double)track.Width));
-            if (r.ValueChanged != null) r.ValueChanged(r.Value);
+            if (track.Width <= 0) return false;
+            double value = Math.Max(0, Math.Min(1, (x - track.Left) / (double)track.Width));
+            // The initial press can unmute even at the current level.
+            if (!first && value == row.Value) return false;
+            row.Value = value;
+            if (row.ValueChanged != null) row.ValueChanged(value);
+            return true;
+        }
+
+        bool SetSlider(PanelRow row, int x, bool first)
+        {
+            if (!UpdateSlider(row, Track(row), x, first)) return false;
             RenderContent();
             Compose();
+            return true;
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
-            if (e.Button != MouseButtons.Left) return;
+            if (e.Button != MouseButtons.Left || dragging != null) return;
             foreach (PanelRow r in rows)
             {
                 if (r.Kind == RowKind.Slider && r.Rect.Contains(InPanel(e)) && !(r.Extra != null && r.ExtraRect.Contains(InPanel(e))))
                 {
                     dragging = r;
                     Capture = true;
-                    SetSlider(r, e.X);
+                    SetSlider(r, InPanel(e).X, true);
                     return;
                 }
             }
@@ -1534,14 +1523,12 @@ namespace VineDock
             {
                 // Only the left button drags a slider: a pointer move with the button up must never
                 // move it, even if a WM_LBUTTONUP was swallowed while the capture sat elsewhere.
-                if (!LeftHeld())
+                if (!LeftHeld()) EndSlider();
+                else if (SetSlider(dragging, InPanel(e).X, false))
                 {
-                    PanelRow row = dragging;
-                    dragging = null;
-                    Capture = false;
-                    if (row.Committed != null) { try { row.Committed(row.Value); } catch { } }
+                    lastLiquidMove = Environment.TickCount;
+                    return;
                 }
-                else SetSlider(dragging, e.X);
             }
             if (resizeRow != null) resizeRow.Resize(e.X - resizeFrom.X, e.Y - resizeFrom.Y, false);
             if (dragRow != null)
@@ -1594,12 +1581,7 @@ namespace VineDock
             }
             if (dragging != null)
             {
-                PanelRow row = dragging;
-                dragging = null;
-                Capture = false;
-                // A drag writes the cheap scalar on every move; settle once on release so the
-                // endpoint ends on the exact level the knob shows.
-                if (row.Committed != null) { try { row.Committed(row.Value); } catch { } }
+                EndSlider();
                 return;
             }
             if (e.Button == MouseButtons.Right)
@@ -2460,7 +2442,7 @@ namespace VineDock
             l.Add(new CcTile { Id = "rec", Name = "Screen Record", Build = s => new[] { CaptureTile(true) } });
             l.Add(new CcTile { Id = "dark", Name = "Dark Mode", Build = s => new[] { DarkModeTile() } });
             l.Add(new CcTile { Id = "mute", Name = "Mute", Build = s => new[] { MuteTile() } });
-            l.Add(new CcTile { Id = "lock", Name = "Lock Screen", Build = s => new[] { PanelRow.Tile("Lock Screen", "", "lock", false, false, () => { try { Process.Start("rundll32.exe", "user32.dll,LockWorkStation"); } catch { } }) } });
+            l.Add(new CcTile { Id = "lock", Name = "Lock Screen", Build = s => new[] { PanelRow.Tile("Lock Screen", "", "lock", false, false, VineWidget.SystemActions.LockScreen) } });
             return l;
         }
 
@@ -2845,7 +2827,7 @@ namespace VineDock
             rows.Add(PanelRow.Info("Account type", role));
             rows.Add(PanelRow.Separator());
             rows.Add(PanelRow.Button("Account Settings...", Open("ms-settings:yourinfo")));
-            rows.Add(PanelRow.Button("Lock Screen", () => Process.Start("rundll32.exe", "user32.dll,LockWorkStation")));
+            rows.Add(PanelRow.Button("Lock Screen", VineWidget.SystemActions.LockScreen));
             rows.Add(PanelRow.Button("Sign Out...", () =>
             {
                 if (TopMostBox.Show(Zh.T("Sign out of Windows now?"), Brand.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)

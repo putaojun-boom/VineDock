@@ -15,11 +15,29 @@ namespace VineDock
 {
     static class DockClamp
     {
-        // Screen y of the top of the reserved strip; 0 = nothing reserved.
-        internal static int Top;
-        internal static Rectangle Monitor;
-        // Screen y of the bottom of the top status bar; windows whose title bar sits above it are slid down (0 = off).
-        internal static int BarBottom;
+        // Publish monitor and edge together to the WinEvent/repair thread. Screen
+        // coordinates can be zero or negative on monitors above the primary.
+        internal sealed class Edge
+        {
+            internal readonly Rectangle Screen;
+            internal readonly int Y;
+            internal Edge(Rectangle screen, int y) { Screen=screen; Y=y; }
+            internal bool Owns(Win32.RECT r)
+            {
+                return OnTargetDisplay(Screen,r.Left,r.Top,r.Right,r.Bottom);
+            }
+        }
+        static volatile Edge dock, bar;
+        internal static void SetDock(Rectangle screen,int y)
+        {
+            dock = screen.IsEmpty ? null : new Edge(screen,y);
+            scanDue = true;
+        }
+        internal static void SetBar(Rectangle screen,int y)
+        {
+            bar = screen.IsEmpty ? null : new Edge(screen,y);
+            scanDue = true;
+        }
         static readonly List<IntPtr> lower = new List<IntPtr>();
 
         delegate bool EnumProc(IntPtr h, IntPtr l);
@@ -105,15 +123,16 @@ namespace VineDock
                 Win32.RECT w, vis;
                 if (!GetWindowRect(h, out w)) return;
                 if (DwmGetWindowAttribute(h, 9, out vis, 16) != 0) vis = w;
-                if (!OnTargetDisplay(Monitor,vis.Left,vis.Top,vis.Right,vis.Bottom))return;
-                scanDue=true;
-                if(BarBottom==0)return;
-                if (vis.Top >= BarBottom || vis.Bottom <= BarBottom + 40) return;
+                Edge menu = bar, bottom = dock;
+                bool onBar = menu != null && menu.Owns(vis);
+                if (!onBar && (bottom == null || !bottom.Owns(vis))) return;
+                scanDue = true;
+                if (!onBar || vis.Top >= menu.Y || vis.Bottom <= menu.Y + 40) return;
                 var cls = new StringBuilder(64); GetClassName(h, cls, 64);
                 string c = cls.ToString();
                 if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd") return;
-                if(GameMode.SkipWindowRepair(h) || IsZoomed(h) || IsIconic(h))return;
-                SetWindowPos(h, IntPtr.Zero, w.Left, w.Top + (BarBottom - vis.Top), 0, 0, 0x0001 | 0x0004 | 0x0010 | 0x4000);
+                if(menu != bar || GameMode.SkipWindowRepair(h) || IsZoomed(h) || IsIconic(h))return;
+                SetWindowPos(h, IntPtr.Zero, w.Left, w.Top + (menu.Y - vis.Top), 0, 0, 0x0001 | 0x0004 | 0x0010 | 0x4000);
             }
             catch { }
             finally { clamping = false; }
@@ -125,10 +144,9 @@ namespace VineDock
             int now=Environment.TickCount;
             if(!ShouldScan(hook!=IntPtr.Zero,scanDue,now,lastScan))return;
             scanDue=false;lastScan=now;
-            int top = Top;
-            if (top == 0 && BarBottom == 0) return; // not gated on Fullscreen.Active: a framed monitor-sized window counts as "fullscreen" there, but is exactly what we clamp; borderless ones are skipped per window below
+            Edge bottom = dock, menu = bar;
+            if (bottom == null && menu == null) return;
             IntPtr fg = Win32.GetForegroundWindow();
-            Rectangle mon = Monitor;
             if (tries.Count != 0)
                 foreach (IntPtr old in new List<IntPtr>(tries.Keys))
                     if (!NativeMethods.IsWindow(old)) tries.Remove(old);
@@ -150,17 +168,20 @@ namespace VineDock
                 if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd") return true;
                 Win32.RECT r;
                 if (DwmGetWindowAttribute(h, 9, out r, 16) != 0 && !GetWindowRect(h, out r)) return true; // visible frame
-                if (!OnTargetDisplay(mon,r.Left,r.Top,r.Right,r.Bottom))return true;
+                bool onDock = bottom != null && bottom.Owns(r);
+                bool onBar = menu != null && menu.Owns(r);
+                if (!onDock && !onBar) return true;
+                Rectangle mon = onDock ? bottom.Screen : menu.Screen;
                 Win32.RECT wr; GetWindowRect(h, out wr); // outer rect includes the invisible resize border
                 bool tall = wr.Top <= mon.Top + 2 && wr.Bottom >= mon.Bottom - 2;
                 // The window the user is actually using while it fills the screen keeps every pixel: a game or a
                 // video in borderless-windowed mode is not something to be slid down or shrunk by 20 px.
                 if (h == fg && tall) return true;
-                if (BarBottom > 0 && r.Top < BarBottom && r.Bottom > BarBottom + 40) lower.Add(h);
+                if (onBar && r.Top < menu.Y && r.Bottom > menu.Y + 40) lower.Add(h);
                 // Never resize a maximized window: Windows keeps it maximized and only changes its restored rect, but the
                 // app still receives WM_SIZE for the smaller client area. Chromium/CEF apps (Douyin, WeChat, UU Remote)
                 // resize their swap chain to it and the visible window is left with stale black or white areas.
-                if (top > 0 && r.Bottom > top + 1 && tall) fix.Add(h); // only monitor-sized windows; ordinary windows may sit over the dock without being shoved every 350 ms
+                if (onDock && r.Bottom > bottom.Y + 1 && tall) fix.Add(h); // only monitor-sized windows; ordinary windows may sit over the dock without being shoved every 350 ms
                 else tries.Remove(h);
                 return true;
             }, IntPtr.Zero);
@@ -171,7 +192,8 @@ namespace VineDock
                     Win32.RECT w, vis;
                     if (!GetWindowRect(h, out w)) continue;
                     if (DwmGetWindowAttribute(h, 9, out vis, 16) != 0) vis = w;
-                    int down = BarBottom - vis.Top;
+                    if (menu != bar || !menu.Owns(vis)) continue;
+                    int down = menu.Y - vis.Top;
                     if (down > 0 && !GameMode.SkipWindowRepair(h) && !IsZoomed(h) && !IsIconic(h)) SetWindowPos(h, IntPtr.Zero, w.Left, w.Top + down, 0, 0, 0x0001 | 0x0004 | 0x0010 | 0x4000); // NOSIZE | NOZORDER | NOACTIVATE
                 }
 
@@ -184,7 +206,9 @@ namespace VineDock
                 Win32.RECT w, vis;
                 if (!GetWindowRect(h, out w)) continue;
                 if (DwmGetWindowAttribute(h, 9, out vis, 16) != 0) vis = w;
-                int over = vis.Bottom - Top;
+                if (bottom != dock || !bottom.Owns(vis)) continue;
+                Rectangle mon = bottom.Screen;
+                int over = vis.Bottom - bottom.Y;
                 if (over <= 0) continue;
                 if (IsZoomed(h) || IsIconic(h) || h==Win32.GetForegroundWindow())continue;
                 if (!(w.Top <= mon.Top + 2 && w.Bottom >= mon.Bottom - 2))

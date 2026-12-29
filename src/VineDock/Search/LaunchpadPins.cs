@@ -65,52 +65,6 @@ namespace VineDock
 			lock (gate) { Load(); return keys.ToList(); }
 		}
 
-		public static bool Contains(string key)
-		{
-			lock (gate)
-			{
-				Load();
-				if (key != null) return IndexOf(key) >= 0;
-				return false;
-			}
-		}
-
-		public static void Add(string key)
-		{
-			lock (gate)
-			{
-				Load();
-				if (key != null && IndexOf(key) < 0) { keys.Add(key); Save(); }
-			}
-		}
-
-		public static void Remove(string key)
-		{
-			lock (gate)
-			{
-				Load();
-				int num = key == null ? -1 : IndexOf(key);
-				if (num >= 0) { keys.RemoveAt(num); Save(); }
-			}
-		}
-
-		public static void Insert(string key, string anchor, bool after)
-		{
-			lock (gate)
-			{
-				Load();
-				if (key != null)
-				{
-					int num = IndexOf(key);
-					if (num >= 0) keys.RemoveAt(num);
-					int num2 = anchor == null ? -1 : IndexOf(anchor);
-					if (num2 < 0) keys.Add(key);
-					else keys.Insert(after ? num2 + 1 : num2, key);
-					Save();
-				}
-			}
-		}
-
 		public static void Rename(string from, string to)
 		{
 			lock (gate)

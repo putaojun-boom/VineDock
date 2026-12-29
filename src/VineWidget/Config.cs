@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Windows.Forms;
 
 namespace VineWidget
 {
@@ -164,17 +165,19 @@ namespace VineWidget
             return s;
         }
 
-        // Design pixels from a screen point. Dragging and resizing both come back through here,
-        // so a layout arranged on one monitor restores the same composition on another. The
-        // stored value stays an absolute screen coordinate (not relative to the work area), so
-        // 4K — where UiScale() is 1 — round-trips a card to the exact pixel it was on.
-        public static void StorePosition(string id, Point screen)
+        // Preserve the existing primary-screen design grid. Secondary positions
+        // use display-local 96-DPI coordinates, independent of the virtual origin.
+        public static void StorePosition(string id, Point point, Screen screen)
         {
-            float ui = UiScale();
-            if (ui <= 0f) ui = 1f;
-            SetCardPosition(id, new Point(
-                (int)Math.Round(screen.X / ui),
-                (int)Math.Round(screen.Y / ui)));
+            if (screen.Primary)
+            {
+                float ui = UiScale();
+                SetCardPosition(id, new Point((int)Math.Round(point.X/ui), (int)Math.Round(point.Y/ui)));
+                return;
+            }
+            Point logical = CardDisplay.ToLocal(point, screen.Bounds, VineDock.Dpi.Of(screen));
+            Set("card-pos-" + id, string.Format(CultureInfo.InvariantCulture,
+                "{0},{1},{2}", logical.X, logical.Y, screen.DeviceName));
         }
 
         static readonly Stack<Dictionary<string,string>> history = new Stack<Dictionary<string,string>>();
@@ -271,21 +274,21 @@ namespace VineWidget
             RememberLayout();
             Batch(delegate { foreach(string id in VisibleIds()) SetPinned(id,value); });
         }
-        public static void StoreDrop(string id, Point screen, bool parked)
+        public static void StoreDrop(string id, Point point, Screen screen, bool parked)
         {
             Ensure();
             Batch(delegate {
                 Set("card-park-" + id, parked ? "1" : "0");
                 FreeLayout = true;
-                StorePosition(id, screen);
+                StorePosition(id, point, screen);
             });
         }
 
-        public static void StoreSize(string id, int screenW, int screenH, float scale)
+        public static void StoreSize(string id, int screenW, int screenH, float scale, float dpiRatio)
         {
             float ui = UiScale();
             if (ui <= 0f) ui = 1f;
-            float k = scale <= 0.01f ? 1f : scale;
+            float k = (scale <= 0.01f ? 1f : scale) * dpiRatio;
             SetCardSize(id, new SizeF(screenW / (k * ui), screenH / (k * ui)));
         }
 
@@ -590,19 +593,6 @@ namespace VineWidget
             set { Set("independent-cards", value ? "1" : "0"); }
         }
 
-        public static Point CardPosition(string id, Point fallback)
-        {
-            string raw = Get("card-pos-" + id, "");
-            if (!string.IsNullOrEmpty(raw))
-            {
-                string[] parts = raw.Split(new char[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
-                int x, y;
-                if (parts.Length == 2 && int.TryParse(parts[0], out x) && int.TryParse(parts[1], out y))
-                    return new Point(x, y);
-            }
-            return fallback;
-        }
-
         public static void SetCardPosition(string id, Point value)
         {
             Set("card-pos-" + id, value.X.ToString(CultureInfo.InvariantCulture) + "," +
@@ -786,7 +776,8 @@ namespace VineWidget
             get
             {
                 DateTime value;
-                if (DateTime.TryParse(Get("shutdown-at", ""), CultureInfo.InvariantCulture,
+                string raw = Get("shutdown-at", "");
+                if (raw.Length != 0 && DateTime.TryParse(raw, CultureInfo.InvariantCulture,
                     DateTimeStyles.RoundtripKind, out value)) return value;
                 return DateTime.MinValue;
             }
