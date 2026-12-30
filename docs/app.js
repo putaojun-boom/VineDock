@@ -63,7 +63,7 @@
     if (themeName) themeName.textContent = info[0];
     if (themeDesc) themeDesc.textContent = info[1];
     if (themePreviewImg) {
-      themePreviewImg.src = 'assets/theme-' + key + '.png';
+      themePreviewImg.src = 'assets/feedback-' + key + '.png';
       themePreviewImg.alt = info[2] || (info[0] + '主题主预览');
     }
     if (themePreviewName) themePreviewName.textContent = info[0];

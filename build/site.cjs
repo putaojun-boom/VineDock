@@ -15,7 +15,7 @@ function render(input, release) {
      !notes||/[<>&]/.test(notes)) throw Error('Invalid release metadata');
   const size=(bytes/1048576).toFixed(1)+' MiB';
   let html=input.replace(/(下载 |VineDock |VineDockSetup-|VineUninstall-|VineDock-|releases\/(?:download|tag)\/v|data-release="vversion">v|data-release="version">|class="vernum">v)\d+\.\d+\.\d+/g,
-     (_,prefix)=>prefix+v)
+     (name,prefix,at)=>input.startsWith('.exe">上一公开版',at+name.length)?name:prefix+v)
     .replace(/(data-release="size">)[^<]+/g,(_,prefix)=>prefix+size)
     .replace(/(class="rel-date">)\d{4}-\d\d-\d\d/,(_,prefix)=>prefix+date)
     .replace(/(id="sha256Value" data-sha=")[a-f0-9]+">[A-F0-9]+/,(_,p)=>p+sha+'">'+sha.toUpperCase())
@@ -23,7 +23,7 @@ function render(input, release) {
   html=versionAssets(html);
   const expected='VineDockSetup-'+v+'.exe';
   const base='https://github.com/putaojun-boom/VineDock/releases/download/v'+v+'/';
-  for(const target of [expected,'VineUninstall-'+v+'.exe','VineDock-'+v+'-release.zip','VineDock-'+v+'-source.zip','SHA256SUMS.txt'])
+  for(const target of [expected,'VineUninstall-'+v+'.exe','VineDock-'+v+'-Windows.zip','SHA256SUMS.txt'])
     if(!html.includes('href="'+base+target+'"'))throw Error('Missing release link '+target);
   if(html.split('href="'+base+expected+'"').length<3||html.split('download="'+expected+'"').length!==3||
     !html.includes('/downloads/'+expected+'"')||!html.includes('data-sha="'+sha+'">'+sha.toUpperCase())||
