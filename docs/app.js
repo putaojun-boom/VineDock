@@ -360,3 +360,19 @@
     };
   });
 })();
+;// The walkthrough uses fixed sample text and never reads the desktop.
+(function(){
+ const panel=document.querySelector('.walk');
+ if(!panel)return;
+ const controls=panel.querySelector('.walk-actions');
+ const buttons=controls.querySelectorAll('[data-step]');
+ const note=document.getElementById('walkStatus');
+ controls.hidden=false;
+ buttons.forEach(function(button){
+   button.addEventListener('click',function(){
+     panel.dataset.stage=button.dataset.step;
+     buttons.forEach(function(other){other.setAttribute('aria-pressed',String(other===button))});
+     note.textContent=['前文 · 拍摄地点','起点 · 集合时间','后文 · 携带物品'][Number(button.dataset.step)];
+   });
+ });
+})();

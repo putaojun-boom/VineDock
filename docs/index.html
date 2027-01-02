@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>VineDock 1.5.7 · Windows 11 桌面工具</title>
+<title>VineDock 1.6.6 · Windows 11 桌面工具</title>
 <link rel="canonical" href="https://putaojun-boom.github.io/VineDock/">
-<meta name="description" content="查看 VineDock 1.5.7 的程序坞、灵动岛、小组件和六种主题，了解如何保存图标布局、回到 Windows 原生桌面和检查更新。">
+<meta name="description" content="下载 VineDock 1.6.6，了解程序坞、灵动岛、双向长截图和手机镜像。在线查看说明书，搜索全功能思维导图。">
 <meta name="theme-color" content="#0a1618">
 <link rel="icon" href="assets/logo.png" type="image/png">
-<link rel="stylesheet" href="style.css?v=16ec22cf9001">
+<link rel="stylesheet" href="style.css?v=b8cda53705ed">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="VineDock">
 <meta property="og:url" content="https://putaojun-boom.github.io/VineDock/">
@@ -34,12 +34,13 @@
       <a href="#features">功能亮点</a>
       <a href="#themes">外观主题</a>
       <a href="#modes">桌面模式</a>
+      <a href="#guide">使用指南</a>
       <a href="#release">版本下载</a>
       <a href="#faq">常见问题</a>
     </nav>
     <div class="nav-tools">
 <button id="sun" type="button" aria-label="切换到日景" title="切换到日景" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/></svg><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 13A9 9 0 1 1 11 3a7.5 7.5 0 0 0 10 10Z"/></svg></button>
-<a class="git" href="https://github.com/putaojun-boom/VineDock" title="GitHub 源码" aria-label="GitHub 源码"><svg viewBox="0 0 16 16" width="21" height="21" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38l-.01-1.49c-2.23.48-2.7-.95-2.7-.95-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.71 1.22 1.87.87 2.33.67.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.22 2.2.82a7.7 7.7 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.87 3.76-3.65 3.96.29.25.54.73.54 1.48l-.01 2.19c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg></a>
+<a class="git" href="https://github.com/putaojun-boom/VineDock" title="GitHub 项目" aria-label="GitHub 项目"><svg viewBox="0 0 16 16" width="21" height="21" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38l-.01-1.49c-2.23.48-2.7-.95-2.7-.95-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.71 1.22 1.87.87 2.33.67.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.22 2.2.82a7.7 7.7 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.87 3.76-3.65 3.96.29.25.54.73.54 1.48l-.01 2.19c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg></a>
       <button class="burger" id="burger" type="button" aria-label="打开导航菜单" aria-expanded="false" aria-controls="navLinks">
         <span></span><span></span>
       </button>
@@ -52,11 +53,11 @@
 <!-- ===== 首屏 ===== -->
 <section class="hero" id="top">
     <div class="hero-copy">
-      <a class="version" href="#release">Windows 11 <span></span> <span data-release="vversion">v1.5.7</span></a>
+      <a class="version" href="#release">Windows 11 <span></span> <span data-release="vversion">v1.6.6</span></a>
       <h1>VineDock</h1>
-      <p class="hero-lead"><span>为 Windows 11 设计的</span><span>程序坞、灵动岛和桌面整理工具。</span></p>
-      <div class="hero-actions"><a class="btn solid installer" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.5.7/VineDockSetup-1.5.7.exe" download="VineDockSetup-1.5.7.exe"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20" fill="currentColor"><path d="M0 0h9v9H0zM11 0h9v9h-9zM0 11h9v9H0zM11 11h9v9h-9z"/></svg>下载 Windows 版</a><a class="btn ghost" href="#feature-desktop" data-feature-link="desktop"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>体验回桌面</a></div>
-      <p class="install-note"><span data-release="vversion">v1.5.7</span> <span>·</span> <span data-release="size">6.5 MiB</span> <span>·</span> 未签名 <span>·</span> <a href="#verify">校验文件</a></p>
+      <p class="hero-lead"><span>为 Windows 11 打造的</span><span>程序坞、灵动岛与双向长截图。</span></p>
+      <div class="hero-actions"><a class="btn solid installer" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.6.6/VineDockSetup-1.6.6.exe" download="VineDockSetup-1.6.6.exe"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20" fill="currentColor"><path d="M0 0h9v9H0zM11 0h9v9h-9zM0 11h9v9H0zM11 11h9v9h-9z"/></svg>下载 Windows 版</a><a class="btn ghost" href="#feature-desktop" data-feature-link="desktop"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>体验回桌面</a></div>
+      <p class="install-note"><span data-release="vversion">v1.6.6</span> <span>·</span> <span data-release="size">6.5 MiB</span> <span>·</span> 未签名 <span>·</span> <a href="#verify">校验文件</a></p>
     </div>
     <div class="try">
       <div class="dock-scene" id="dock-preview"><div class="dock-canvas"><div class="dock-strip" role="group" aria-label="程序坞交互预览" aria-describedby="dock-tip"><div class="dock-base"></div><i class="dock-split"></i><button type="button" class="sample-icon" data-id="0" data-tool="capture" aria-label="截屏" style="left:37.40234375%"><img src="assets/tool-capture.svg" alt="" draggable="false"></button><button type="button" class="sample-icon" data-id="1" data-tool="record" aria-label="录屏" style="left:45.60546875%"><img src="assets/tool-record.svg" alt="" draggable="false"></button><button type="button" class="sample-icon" data-id="2" data-tool="sort" aria-label="整理桌面" style="left:53.80859375%"><img src="assets/tool-sort.svg" alt="" draggable="false"></button><button type="button" class="sample-icon" data-id="3" data-tool="game" aria-label="游戏模式" style="left:62.01171875%"><img src="assets/tool-game.svg" alt="" draggable="false"></button><button type="button" class="sample-icon" data-id="4" data-tool="desktop" aria-label="显示桌面" style="left:70.21484375%"><img src="assets/tool-desktop.svg" alt="" draggable="false"></button><button type="button" class="sample-icon" data-id="5" data-tool="folder" aria-label="文件夹" style="left:80.76171875%"><img src="assets/tool-folder.svg" alt="" draggable="false"><span class="lamp"></span></button><button type="button" class="sample-icon" data-id="6" data-tool="music" aria-label="音乐" style="left:88.96484375%"><img src="assets/tool-music.svg" alt="" draggable="false"><span class="lamp"></span></button><span class="dock-label" hidden></span></div></div></div>
@@ -151,7 +152,7 @@
         <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg></span>
         <div>
           <h3>闪搜</h3>
-<p>默认按 Win + Space 打开闪搜，搜索应用、文件、窗口和操作。可以在通用设置中修改快捷键。</p>
+<p>按 Ctrl + Alt + 空格打开闪搜，搜索应用、文件、窗口和操作。可以在通用设置中修改快捷键。</p>
         </div>
       </div>
       <div class="item">
@@ -322,29 +323,61 @@
 </section>
 
 <!-- ===== 版本更新 ===== -->
+<section class="section" id="guide" aria-labelledby="guideTitle">
+ <div class="wrap">
+  <div class="learn-grid">
+   <div class="lesson">
+    <p class="kicker">新版功能 · 双向长截图</p>
+    <h2 id="guideTitle">从中间开始，<br>把前后文截在一起</h2>
+    <p>按 <kbd>Ctrl + Alt + S</kbd> 框选聊天正文，再按 <kbd>L</kbd>。先向上找前文，再滚回起点往下截。重复经过的内容只保留一份。</p>
+    <p>按空格开始或暂停自动下滚，滚动鼠标即可接管。按 Enter 检查接缝，点对勾复制整图。</p>
+    <a class="guide-link" href="manual-166.pdf#page=6">查看长截图操作步骤 · 第 6 页</a>
+   </div>
+   <div class="walk" data-stage="1">
+    <div class="walk-top"><b>长截图演示</b><span id="walkStatus" aria-live="polite">起点 · 集合时间</span></div>
+    <div class="walk-main">
+     <div class="walk-view" aria-label="示例对话，使用下方按钮查看前后文">
+      <div class="walk-roll">
+       <div><small>周末拍摄计划　08:20</small><p>这次想拍湖边的晨雾，地点定了吗？</p><p>北岸的木栈道，日出时光线很好。</p></div>
+       <div><small>周末拍摄计划　08:26</small><p>周六几点集合？</p><p>早上六点，北门见。我带三脚架。</p></div>
+       <div><small>周末拍摄计划　08:31</small><p>收到，我来带备用电池和热咖啡。</p><p>那就周六见！</p></div>
+      </div>
+     </div>
+     <div class="film" aria-hidden="true"><i></i><i></i><i></i><em></em></div>
+    </div>
+    <div class="walk-actions" role="group" aria-label="查看长图中的不同位置" hidden><button type="button" data-step="0" aria-pressed="false">向上补截</button><button type="button" data-step="1" aria-pressed="true">回到起点</button><button type="button" data-step="2" aria-pressed="false">向下补截</button></div>
+   </div>
+  </div>
+  <div class="library">
+   <div><h3>软件功能说明书</h3><p>10 页图文指南，含快捷键速查和常见问题。</p><a class="guide-link" href="manual-166.pdf">阅读说明书</a> <a class="guide-link" href="manual-166.pdf" download="VineDock-1.6.6-Manual.pdf">下载 PDF</a></div>
+   <div><h3>全功能思维导图</h3><p>12 个分类、48 个条目。输入功能名或按键查看用法。</p><a class="guide-link" href="map-166.html">打开互动导图</a> <a class="guide-link" href="map-166.pdf" download="VineDock-1.6.6-Map.pdf">打印版 PDF</a> <a class="guide-link" href="map-166.opml" download="VineDock-1.6.6-Map.opml">可编辑 OPML</a></div>
+  </div>
+ </div>
+</section>
 <section class="section alt" id="release">
   <div class="wrap release">
     <div class="rel-side">
       <p class="kicker">版本更新</p>
-      <h2 class="vernum">v1.5.7</h2>
-<p class="rel-date">2027-01-01 · 正式版</p>
+      <h2 class="vernum">v1.6.6</h2>
+<p class="rel-date">2027-01-02 · 正式版</p>
 <p class="rel-sys">适用 Windows 11 · <span data-release="size">6.5 MiB</span> · 未签名 · <a href="#verify">校验值</a></p>
-<div class="release-tools"><a class="btn solid installer" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.5.7/VineDockSetup-1.5.7.exe" download="VineDockSetup-1.5.7.exe"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20" fill="currentColor"><path d="M0 0h9v9H0zM11 0h9v9h-9zM0 11h9v9H0zM11 11h9v9h-9z"/></svg>下载 Windows 版</a><a class="repo" href="https://vinedock.largepopcorn1024.chatgpt.site/downloads/VineDockSetup-1.5.7.exe">备用下载</a></div>
-<p class="lead">截图后直接标号、遮挡或提取文字。复制图片可置顶对照，复制文字可生成随手清单。</p>
+<div class="release-tools"><a class="btn solid installer" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.6.6/VineDockSetup-1.6.6.exe" download="VineDockSetup-1.6.6.exe"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20" fill="currentColor"><path d="M0 0h9v9H0zM11 0h9v9h-9zM0 11h9v9H0zM11 11h9v9h-9z"/></svg>下载 Windows 版</a><a class="repo" href="https://vinedock.largepopcorn1024.chatgpt.site/downloads/VineDockSetup-1.6.6.exe">备用下载</a></div>
+<p class="lead">从对话中间开始，向上、向下都能补截。支持自动滚动、标号改写、马赛克和贴图改字。</p>
 <details class="release-dev">
   <summary>卸载程序、离线包与历史版本</summary>
-  <nav class="release-more" aria-label="其他下载"><a class="repo" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.5.7/VineUninstall-1.5.7.exe" download>卸载程序</a><a class="repo" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.5.7/VineDock-1.5.7-Windows.zip" download>Windows 压缩包</a><a class="repo" href="https://vinedock.largepopcorn1024.chatgpt.site/downloads/VineDockSetup-1.2.2.exe">上一公开版</a><a class="repo" href="https://github.com/putaojun-boom/VineDock/releases">历史版本</a></nav>
-  <p class="dev-note">安装或升级只需下载 Windows 版。请先结束录屏并保存贴图。卸载程序默认保留设置。压缩包包含安装程序、卸载程序和说明。</p>
+  <nav class="release-more" aria-label="其他下载"><a class="repo" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.6.6/VineUninstall-1.6.6.exe" download>卸载程序</a><a class="repo" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.6.6/VineDock-1.6.6-Windows.zip" download>Windows 压缩包</a><a class="repo" href="https://vinedock.largepopcorn1024.chatgpt.site/downloads/VineDockSetup-1.5.7.exe">上一公开版</a><a class="repo" href="https://github.com/putaojun-boom/VineDock/releases">历史版本</a></nav>
+  <p class="dev-note">安装或升级只需下载 Windows 版。请先结束录屏并保存贴图。卸载程序默认保留设置。压缩包包含安装程序、卸载程序、说明书和思维导图。</p>
 </details>
     </div>
     <div class="rel-main">
       <ol class="rel-list">
+<li><div><h3>从任意一条消息开始长截图</h3><p>框选后按 L，滚轮上下补截，空格自动下滚或暂停。按 X 添加马赛克，敏感内容请用 M 遮挡。</p><a class="guide-link" href="#guide">查看演示和说明书</a></div></li>
 <li><div><h3>给截图标号，遮住隐私</h3><p>按 Ctrl + Alt + S 框选，按 N 添加标号，按 M 遮挡敏感信息。画错了可以按 Ctrl + Z 撤销，完成后按 Enter 保存并复制。</p></div></li>
-<li><div><h3>把参考图放在手边</h3><p>截图后按 P 置顶。贴图上按 R 旋转、H 水平镜像、B 切换黑白，按 0 还原。按 Ctrl + C 可以随时复制原图。</p></div></li>
+<li><div><h3>把参考图放在手边</h3><p>截图后按 P 置顶。贴图上按 R 旋转、H 水平镜像、B 切换黑白，按 0 还原。按 T 框选一行改字，Ctrl + C 复制修改版，Ctrl + Shift + C 复制原图。</p></div></li>
 <li><div><h3>从图片提字，把文字变成清单</h3><p>截图后按 T 在本机识别文字。复制文字后按 Ctrl + Alt + Shift + V 生成清单，复制图片后用同一快捷键创建贴图。</p></div></li>
 <li><div><h3>分享屏幕时，暂时收起贴图</h3><p>按 Ctrl + Alt + Shift + P 隐藏 VineDock 的贴图、预览和消息摘要，再按一次恢复。分享前请另外检查 Windows 和其他应用的通知。</p></div></li>
 </ol>
-<div class="rel-note" id="verify"><b>安装包校验 · SHA-256</b><p>安装程序尚未进行代码签名。请在运行前核对文件名和校验值，也不要为运行它而关闭 Windows 安全防护。</p><code>VineDockSetup-1.5.7.exe</code><code id="sha256Value" data-sha="ce24fa5249fb9c635d693176b51a09451b75b5bfc99d4e009c408d4af20d35be">CE24FA5249FB9C635D693176B51A09451B75B5BFC99D4E009C408D4AF20D35BE</code><div class="verify-actions"><a class="repo" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.5.7/SHA256SUMS.txt">下载 GitHub 校验清单</a><button type="button" class="copy-btn" id="copySha">复制校验值</button></div></div>
+<div class="rel-note" id="verify"><b>安装包校验 · SHA-256</b><p>安装程序尚未进行代码签名。请在运行前核对文件名和校验值，也不要为运行它而关闭 Windows 安全防护。</p><code>VineDockSetup-1.6.6.exe</code><code id="sha256Value" data-sha="f98db08888072d80d8b8250471047c1816fff848aba9ed768df0bce161755157">F98DB08888072D80D8B8250471047C1816FFF848ABA9ED768DF0BCE161755157</code><div class="verify-actions"><a class="repo" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.6.6/SHA256SUMS.txt">下载 GitHub 校验清单</a><button type="button" class="copy-btn" id="copySha">复制校验值</button></div></div>
     </div>
   </div>
 </section>
@@ -358,7 +391,8 @@
 
     </header>
 
-    <div class="faq"><details><summary>显示桌面和整理桌面有什么区别？</summary><div class="a"><p>显示器按钮调用 Windows 的显示桌面功能，收起窗口，不移动桌面图标；再点一次，尝试撤销本次最小化。四格图标才是整理桌面，两者互不影响。Win + D 是 Windows 系统自带的显示桌面快捷键。</p></div></details>
+    <div class="faq"><details><summary>长截图回到起点后，怎么继续向下截？</summary><div class="a"><p>让鼠标停在框内继续下滚。经过已截内容时只有绿色框移动，越过已截范围后总高度才会增加。如果出现断层，先滚回熟悉的内容，再缓慢继续。</p><p><a href="manual-166.pdf#page=6">查看手册第 6 页</a>　<a href="map-166.html">搜索全部功能</a></p></div></details>
+<details><summary>显示桌面和整理桌面有什么区别？</summary><div class="a"><p>显示器按钮调用 Windows 的显示桌面功能，收起窗口，不移动桌面图标；再点一次，尝试撤销本次最小化。四格图标才是整理桌面，两者互不影响。Win + D 是 Windows 系统自带的显示桌面快捷键。</p></div></details>
       <details open>
 <summary>怎么隐藏程序坞底板？</summary>
         <div class="a">
@@ -382,14 +416,15 @@
       <details>
         <summary>VineDock 有哪些快捷键？</summary>
         <div class="a">
-<ul><li><kbd>Win</kbd> + <kbd>Space</kbd> 打开闪搜</li>
+<ul><li><kbd>Win</kbd> + <kbd>Space</kbd> 统一搜索（可在通用设置中关闭）</li>
+<li><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd> 闪搜</li>
 <li><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>S</kbd> 区域截屏</li>
 <li><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>F</kbd> 切换窗口全屏</li>
 <li><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>G</kbd> 切换手动游戏模式</li>
 <li><kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>A</kbd> 打开启动台</li>
 
           </ul>
-<p>按 Ctrl + Alt + Shift + D 可聚焦程序坞。以上列出的是默认组合。可以在「设置 → 通用 → 键盘快捷键」中查看或修改。</p>
+<p>以上列出的是默认组合。可以在「设置 → 通用」中查看或修改。</p>
         </div>
       </details>
       <details>
@@ -407,7 +442,7 @@
       <details>
         <summary>支持哪些系统？在哪里下载安装包？</summary>
         <div class="a">
-<p>VineDock 面向 Windows 11。请在 <a class="repo" href="https://github.com/putaojun-boom/VineDock/releases/tag/v1.5.7">GitHub 正式发布页</a> 核对版本和附件。也可直接<a class="repo" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.5.7/VineDockSetup-1.5.7.exe" download>下载 1.5.7 安装包</a>。</p>
+<p>VineDock 面向 Windows 11。请在 <a class="repo" href="https://github.com/putaojun-boom/VineDock/releases/tag/v1.6.6">GitHub 正式发布页</a> 核对版本和附件。也可直接<a class="repo" href="https://github.com/putaojun-boom/VineDock/releases/download/v1.6.6/VineDockSetup-1.6.6.exe" download>下载 1.6.6 安装包</a>。</p>
         </div>
             </details>
       <details>
@@ -455,13 +490,13 @@
         <span>让桌面，焕然一新</span>
       </div>
     </div>
-<nav class="f-links" aria-label="页脚链接"><a href="privacy.html">隐私与联网说明</a><a href="license.html">许可与素材来源</a><a href="https://github.com/putaojun-boom/VineDock/issues">反馈问题</a><a href="https://github.com/putaojun-boom/VineDock">GitHub</a></nav>
-<p class="f-note">© 2027 VineDock · <span data-release="version">1.5.7</span><br>Windows 11 桌面工具</p>
+<nav class="f-links" aria-label="页脚链接"><a href="manual-166.pdf">说明书</a><a href="map-166.html">思维导图</a><a href="privacy.html">隐私与联网说明</a><a href="license.html">许可与素材来源</a><a href="https://github.com/putaojun-boom/VineDock/issues">反馈问题</a><a href="https://github.com/putaojun-boom/VineDock">GitHub</a></nav>
+<p class="f-note">© 2027 VineDock · <span data-release="version">1.6.6</span><br>Windows 11 桌面工具</p>
 <a class="to-top" href="#top">回到顶部</a>
   </div>
 </footer>
 
-<script src="app.js?v=e7a2c48e013e"></script>
+<script src="app.js?v=7177d23785de"></script>
 <script src="dock.js?v=ebfd3f0c6897"></script>
 </body>
 </html>
